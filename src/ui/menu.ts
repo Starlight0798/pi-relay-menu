@@ -21,7 +21,7 @@ async function settings({ctx,config,commit}: Menu) {
   const s = config.settings ??= {};
   const order = {recent:'最近使用',name:'名称',original:'配置顺序'};
   const options = [`状态栏 · ${s.hideStatus?'关闭':'开启'}`, `排序 · ${order[s.sort ?? 'recent']}`, `诊断超时 · ${s.timeoutMs ?? 10000} ms`];
-  const selection = await ctx.ui.select('插件设置',options);
+  const selection = await ctx.ui.select('调整菜单、状态栏和测试超时',options);
   if (!selection) return;
   if (selection===options[0]) s.hideStatus=!s.hideStatus;
   else if (selection===options[1]) {
@@ -37,22 +37,22 @@ async function settings({ctx,config,commit}: Menu) {
   ctx.ui.notify('插件设置已保存','info');
 }
 
-async function overview(m:Menu) {
-  const providers=Object.keys(m.config.providers);
-  if (!providers.length) return m.ctx.ui.notify('请先添加线路','info');
+async function overview(m:Menu, exclude?:string) {
+  const providers=Object.keys(m.config.providers).filter(p=>p!==exclude);
+  if (!providers.length) return m.ctx.ui.notify('暂无其他渠道。选「添加线路」并输入新渠道名称即可创建。','info');
   const rows=providers.map(p=>{
     const g=m.config.providers[p], current=m.active.get(p);
     const enabled=g.relays.filter(r=>!r.disabled).length;
     const differs=g.current!==current?.id?' · 与下次启动不同':'';
     return `${p}  /  ${current?.name ?? 'Pi 默认'}  ·  ${enabled}/${g.relays.length} 已启用${differs}`;
   });
-  const selected=await m.ctx.ui.select(`全部 Provider · ${providers.length} · 本会话`,rows);
+  const selected=await m.ctx.ui.select('选择渠道查看线路 · 不会切换对话模型',rows);
   return selected ? providers[rows.indexOf(selected)] : undefined;
 }
 
 const shortcuts = { edit, remove, map:mapModel, advanced, manage };
 function lines(m: Menu, action: keyof typeof shortcuts) {
-  return screen(m, '管理中转站', async d => {
+  return screen(m, '编辑单条线路', async d => {
     const c = await choose(d,'选择线路 · 含停用线路');
     if (!c) return;
     if (action === 'remove') return remove(d,c);
@@ -69,10 +69,28 @@ const tools: Record<string, (m:Menu)=>Promise<void>> = {
   settings, provider:providerSettings,
 };
 
-function providers(m:Menu):Promise<void> {
-  return screen(m, '全部 Provider', async d => {
-    const provider = await overview(d);
-    if (provider) await home(d,provider);
+function management(m:Menu) {
+  const tasks = [
+    {label:'编辑单条线路', hint:'含已停用线路', run:() => lines(m,'manage')},
+    {label:'按站点批量修改', hint:'跨渠道切换、换 Key 或改地址', run:() => screen(m,'',tools.sites)},
+    {label:'测试线路', hint:'连通性、密钥或模型', run:() => screen(m,'',tools.test)},
+    {label:'配置渠道默认值和模型', hint:'影响该渠道的所有线路', run:() => screen(m,'',tools.provider)},
+    {label:'导入或导出配置', hint:'迁移配置或脱敏导出', run:() => screen(m,'',tools.transfer)},
+    {label:'备份或恢复配置', hint:'创建或还原本机快照', run:() => screen(m,'',tools.backup)},
+    {label:'调整菜单和状态栏', hint:'排序、显示和测试超时', run:() => screen(m,'',tools.settings)},
+  ];
+  return screen(m,'管理线路与设置',async d => {
+    const width = Math.max(...tasks.map(t=>t.label.length));
+    const rows = tasks.map(t=>`${t.label.padEnd(width,'　')}  ·  ${t.hint}`);
+    const selected = await d.ctx.ui.select('选择要做的事', rows);
+    if (selected) await tasks[rows.indexOf(selected)].run();
+  });
+}
+
+function providers(m:Menu, exclude?:string):Promise<void> {
+  return screen(m, exclude ? '其他渠道' : '各渠道线路', async d => {
+    const provider = await overview(d,exclude);
+    if (provider) await home(d,provider,true);
   });
 }
 
@@ -91,8 +109,9 @@ export async function menu(input: Menu, command:string) {
   return home(m,command || m.ctx.model?.provider || Object.keys(m.config.providers)[0] || 'openai');
 }
 
-function home(parent: Menu, provider: string, query=''):Promise<void> {
-  return screen(parent, query ? '搜索结果' : '', async m => {
+function home(parent: Menu, provider: string, browsing=false):Promise<void> {
+  let query='';
+  return screen(parent, '', async m => {
     const {ctx,config,active}=m;
     const latencies=await latencyLabels(config,()=>ctx.ui.notify('无法读取诊断缓存，本次不显示延迟','warning'));
     const group=config.providers[provider];
@@ -106,32 +125,26 @@ function home(parent: Menu, provider: string, query=''):Promise<void> {
       const suffix=latencies.get(`${provider}:${relay.id}`);
       return `${i+1}. ${label({provider,relay},active)}${suffix?' · '+suffix:''}`;
     });
-    const actions=[query?'清除搜索':'搜索线路','+ 添加中转站','管理中转站','全部 Provider','站点管理','线路诊断','导入与导出','备份与恢复','插件设置','Provider 设置 · 默认值与自定义模型'];
+    const search = query ? '清除搜索' : '搜索线路';
+    const browse = '查看其他渠道的线路  ›';
+    const create = '添加线路  ›';
+    const manageSettings = '管理线路与设置  ›';
+    const actions = [create,manageSettings];
+    if (!browsing) actions.unshift(browse);
+    if (ctx.mode!=='tui') actions.unshift(search);
     if (m.home) {
       m.home.lines = rows.length;
-      m.home.ids = [...choices.map(r=>`relay:${r.id}`), ...actions.slice(1).map(a=>`action:${a}`)];
+      m.home.ids = [...choices.map(r=>`relay:${r.id}`), ...actions.map(a=>`action:${a}`)];
     }
-    const visibleActions=ctx.mode==='tui' ? actions.slice(1) : actions;
-    const title=`${provider} · ${choices.length}/${enabled.length} 线路 · ${enabled.filter(r=>r.favorite).length} 收藏${query?' · 搜索：'+query:''}`;
-    const selected=await ctx.ui.select(title,[...rows,...visibleActions]);
+    const title=`为 ${provider} 切换线路 · ${choices.length} 条可选 · ${enabled.filter(r=>r.favorite).length} 收藏${query?' · 搜索：'+query:''}`;
+    const selected=await ctx.ui.select(title,[...rows,...actions]);
     if (!selected) return;
     const relay=choices[rows.indexOf(selected)];
     if (relay && m.home?.manage) return lineScreen(m,{provider,relay},'线路操作',manage);
     if (relay) return activate(m,{provider,relay});
-    switch(actions.indexOf(selected)) {
-      case 0: {
-        if (query) { query=''; return; }
-        const text = (await ctx.ui.input('搜索名称、域名、备注'))?.trim();
-        if (text) await home(m,provider,text);
-        break;
-      }
-      case 1: return add(m,provider);
-      case 2: return lines(m,'manage');
-      case 3: return providers(m);
-      default: {
-        const key=['sites','test','transfer','backup','settings','provider'][actions.indexOf(selected)-4];
-        return screen(m,'',tools[key]);
-      }
-    }
+    if (selected===create) return add(m,provider);
+    if (selected===browse) return providers(m,provider);
+    if (selected===manageSettings) return management(m);
+    if (selected===search) query = query ? '' : (await ctx.ui.input('搜索名称、域名、备注'))?.trim() ?? '';
   });
 }

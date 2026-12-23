@@ -9,7 +9,7 @@ export async function add(m: Menu, preferred?: string) {
   const {ctx,config,commit} = m;
   const ui = ctx.ui;
   const suggested = preferred || ctx.model?.provider || 'openai';
-  const input = await ui.input('Provider 名称（回车沿用提示）',suggested);
+  const input = await ui.input('渠道名称（如 openai，回车沿用提示）',suggested);
   if (input === undefined) return;
   const provider=input.trim() || suggested;
   if (provider in Object.prototype) throw new Error('Provider 名称无效');
@@ -95,7 +95,7 @@ export function lineScreen(m: Menu, {provider,relay}: Choice, title: string, ren
 export async function manage(m:Menu,c:Choice) {
   const {ctx,config,commit}=m;
   const {provider,relay:r}=c;
-  const actions=[r.disabled?'启用':'切换到本站','编辑基本信息与备注','模型 ID 映射','高级配置 · User-Agent / headers / compat','线路诊断',r.favorite?'取消收藏':'收藏置顶','复制线路','删除线路'];
+  const actions=[r.disabled?'启用线路':'切换到此线路','编辑基本信息与备注 · 名称、地址、Key、协议','设置模型 ID 映射','高级配置 · 请求头与兼容性','测试此线路',r.favorite?'取消收藏':'收藏置顶','复制线路','删除线路'];
   if (!r.disabled) actions.push('停用线路');
   const action=await ctx.ui.select(`${provider} / ${r.name} · ${r.baseUrl}`,actions);
   if (!action) return;
@@ -107,7 +107,7 @@ export async function manage(m:Menu,c:Choice) {
     case 1: return lineScreen(m, c, '编辑线路', edit);
     case 2: return lineScreen(m, c, '模型映射', mapModel);
     case 3: return lineScreen(m, c, '高级配置', advanced);
-    case 4: return screen(m,'线路诊断', d => diagnostics(d.ctx,d.config,provider,r.id));
+    case 4: return screen(m,'测试此线路', d => diagnostics(d.ctx,d.config,provider,r.id));
     case 5: r.favorite=!r.favorite; break;
     case 6: {
       const name=(await ctx.ui.input('新名称（复制本站全部配置，含 Key）'))?.trim();

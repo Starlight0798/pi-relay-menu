@@ -51,7 +51,7 @@ test('add inactive, set defaults and models separately, then map a model before 
   const defaults = {api, headers:{Authorization:'secret-header'}, compat:{supportsStore:false}};
   await f.run('provider', ['custom','defaults'], {text:JSON.stringify(defaults)});
   const models = [{id:'chat', reasoning:true, input:['text','image'], maxTokens:4096}];
-  await f.run('', ['Provider 设置','custom','models'], {text:JSON.stringify(models)});
+  await f.run('', ['管理线路与设置','配置渠道默认值','custom','models'], {text:JSON.stringify(models)});
   assert.deepEqual(f.commits, [undefined,'edit','edit']);
   assert.deepEqual(f.group().models, models);
   assert.deepEqual(f.group().defaults, defaults);

@@ -21,9 +21,9 @@ function editDefaults(group: ProviderProfiles, value: unknown) {
 export async function providerSettings(m: Menu) {
   const {ctx:{ui}, config} = m;
   const providers = Object.keys(config.providers);
-  const hint = '新 Provider 请先用 /relay add 添加线路，可先不启用';
+  const hint = '新渠道请先用 /relay add 添加线路，可先不启用';
   if (!providers.length) return ui.notify(hint, 'info');
-  const provider = await ui.select(`Provider 设置 · ${hint}`, providers);
+  const provider = await ui.select(`选择要配置的渠道 · ${hint}`, providers);
   if (!provider) return;
   return screen(m, provider, draft => editProvider(draft, provider));
 }
@@ -32,7 +32,7 @@ async function editProvider({ctx:{ui},config,commit}: Menu, provider:string) {
   if (!Object.hasOwn(config.providers,provider)) return;
   const group = {...config.providers[provider]};
   const fields = ['默认配置 · defaults（api / headers / compat）', `自定义聊天模型 · models（${group.models?.length ?? 0}）`];
-  const choice = await ui.select(`${provider} · 适用于该 Provider 的所有线路`, fields);
+  const choice = await ui.select(`${provider} · 适用于该渠道的所有线路`, fields);
   if (!choice) return;
   const defaults = choice === fields[0];
   const field = defaults ? 'defaults' : 'models';

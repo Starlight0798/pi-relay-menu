@@ -102,7 +102,7 @@ export async function sites(ctx: ExtensionContext, config: RelayConfig, active: 
     `${origin} · ${lines.length} 条线路 · ${[...byProvider(lines).keys()].join('、')}${lines.some(l => l.active) ? '（会话生效）' : ''}`);
   if (selectedOrigin && !groups.has(selectedOrigin)) return;
   const site = selectedOrigin ? labels[entries.findIndex(([o]) => o === selectedOrigin)] :
-    await ctx.ui.select('站点管理（按协议、域名和端口分组）', labels);
+    await ctx.ui.select('选择要批量操作的站点 · 按协议、域名和端口分组', labels);
   if (!site) return;
   const [origin, lines] = entries[labels.indexOf(site)];
   if (menu && !selectedOrigin) {
