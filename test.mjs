@@ -44,6 +44,7 @@ test('menu, switching, request isolation, persistence and removal', async (t) =>
     model: { id: 'gpt-4o', provider: 'openai', baseUrl },
     modelRegistry: {
       getAll: () => [ctx.model],
+      getRegisteredProviderConfig: () => registered,
       find: (provider, id) => ({ provider, id, baseUrl: registered.baseUrl }),
     },
     ui: {
@@ -92,6 +93,86 @@ test('menu, switching, request isolation, persistence and removal', async (t) =>
   assert.equal(send(), payload);
 });
 
+test('advanced menu: inheritance, active edits, reset, isolation and invalid input', async (t) => {
+  const { path, baseUrl } = await fixture(t);
+  const original = { provider: 'openai', id: 'gpt-4o', baseUrl: 'https://original.example', api: 'openai-responses',
+    compat: { supportsStore: true, chatTemplateKwargs: { keep: 1, change: 2 } }, contextWindow: 128000 };
+  const image = { ...original, type: 'image', id: 'pic', api: 'image-api' };
+  const classifier = { ...original, type: 'classifier', id: 'classify', api: 'classifier-api' };
+  let command, registered, selections, text, error, confirmed = true;
+  const pi = {
+    on() {}, registerShortcut() {}, registerCommand(_, options) { command = options.handler; },
+    registerProvider(_, patch) { registered = { ...registered, ...patch }; },
+    unregisterProvider() { registered = undefined; },
+    setModel(m) { ctx.model = m; return true; },
+  };
+  const ctx = {
+    isIdle: () => true, model: { ...original, baseUrl },
+    modelRegistry: {
+      getRegisteredProviderConfig: () => registered,
+      getModelsOfType(type) {
+        const all = registered?.models ?? [original, { ...original, id: 'second' }, image, classifier];
+        return all.filter(m => (m.type ?? 'chat') === type);
+      },
+      find: () => registered.models?.[0] ?? { ...original, baseUrl: registered.baseUrl },
+    },
+    ui: {
+      select: (_, options) => options[selections.shift()], editor: () => text,
+      confirm: () => confirmed, setStatus() {},
+      notify(message, level) { if (level === 'error') error = message; },
+    },
+  };
+  await extension(pi);
+  const edit = async (site, field, value, invalid = false) => {
+    selections = [site, field]; text = value; error = undefined;
+    await command('advanced', ctx);
+    if (invalid) assert.ok(error); else assert.equal(error, undefined);
+  };
+  const switchTo = async (site) => {
+    selections = [site]; error = undefined;
+    await command('', ctx);
+    assert.equal(error, undefined);
+  };
+  await edit(1, 1, '{"X-Test":"test"}');
+  await edit(1, 0, 'ua-b');
+  await edit(1, 2, '{"supportsStore":false,"chatTemplateKwargs":{"change":3}}');
+  assert.equal(registered.headers, undefined);
+  assert.equal(registered.models, undefined);
+  await switchTo(1);
+  assert.deepEqual(registered.headers, { 'X-Test': 'test', 'User-Agent': 'ua-b' });
+  assert.deepEqual(registered.models.map(m => m.id), ['gpt-4o', 'second', 'pic', 'classify']);
+  assert.ok(registered.models.every(m => m.baseUrl === 'https://b.example/v1'));
+  assert.deepEqual(ctx.model.compat, { supportsStore: false, chatTemplateKwargs: { keep: 1, change: 3 } });
+  assert.equal(ctx.model.contextWindow, 128000);
+  assert.deepEqual(registered.models[2].compat, original.compat);
+  await edit(1, 2, '{"supportsStrictMode":true}');
+  assert.deepEqual(ctx.model.compat, { ...original.compat, supportsStrictMode: true });
+  const snapshot = await readFile(path, 'utf8');
+  await edit(1, 0, undefined);
+  await edit(1, 1, '{"X-Test":"bad\\nvalue"}', true);
+  await edit(1, 1, '{"X-Test":"!command"}', true);
+  await edit(1, 2, '{"supportsStore":"false"}', true);
+  await edit(1, 2, '[]', true);
+  await edit(1, 2, '{', true);
+  confirmed = false;
+  await edit(1, 0, 'discard');
+  confirmed = true;
+  assert.equal(await readFile(path, 'utf8'), snapshot);
+  await switchTo(0);
+  assert.equal(registered.headers, undefined);
+  assert.equal(registered.models, undefined);
+  assert.deepEqual(ctx.model.compat, { supportsStore: true, chatTemplateKwargs: { keep: 1, change: 2 } });
+  await switchTo(1);
+  await edit(1, 0, '');
+  assert.deepEqual(registered.headers, { 'X-Test': 'test' });
+  await edit(1, 1, '{}');
+  await edit(1, 2, '{}');
+  const saved = JSON.parse(await readFile(path, 'utf8')).providers.openai.relays[1];
+  assert.equal(saved.headers, undefined);
+  assert.equal(saved.compat, undefined);
+  assert.equal(registered.models, undefined);
+});
+
 test('invalid modelMap reports an error without discarding profiles', async (t) => {
   const { path } = await fixture(t);
   const config = JSON.parse(await readFile(path, 'utf8'));
@@ -106,12 +187,12 @@ test('invalid modelMap reports an error without discarding profiles', async (t) 
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), config);
 });
 
-test('Pi sends the mapped ID and relay key to a local HTTP endpoint', async (t) => {
+async function localRequest(t, configure) {
   const requests = [];
   const server = createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
-    requests.push({ model: JSON.parse(body).model, auth: req.headers.authorization });
+    requests.push({ body: JSON.parse(body), headers: req.headers, url: req.url });
     // End the test request without simulating an SSE completion.
     res.writeHead(400, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ error: { message: 'local test stop' } }));
@@ -119,18 +200,92 @@ test('Pi sends the mapped ID and relay key to a local HTTP endpoint', async (t) 
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
-  const { dir } = await fixture(t, `http://127.0.0.1:${server.address().port}/v1`);
+  const files = await fixture(t, `http://127.0.0.1:${server.address().port}/v1`);
+  const { dir } = files;
+  const options = await configure?.(files);
   const cli = fileURLToPath(new URL('./node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js', import.meta.url));
-  const plugin = fileURLToPath(new URL('./index.ts', import.meta.url));
+  const plugin = options?.plugin ?? fileURLToPath(new URL('./index.ts', import.meta.url));
   const env = { PI_CODING_AGENT_DIR: dir, HOME: dir, USERPROFILE: dir, PATH: process.env.PATH };
   if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
   try {
     const run = promisify(execFile)(process.execPath, [cli, '--offline', '--no-session', '--no-extensions', '-e', plugin,
-      '--model', 'openai/gpt-4o', '-p', 'test'], { env, cwd: dir, timeout: 20000 });
+      '--model', options?.model ?? 'openai/gpt-4o', '-p', 'test'], { env, cwd: dir, timeout: 20000 });
     run.child.stdin.end();
     await run;
   } catch (err) {
     assert.match(`${err.stderr} ${err.stdout}`, /local test stop/);
   }
-  assert.deepEqual(requests, [{ model: 'vendor/a', auth: 'Bearer test-a' }]);
+  assert.equal(requests.length, 1);
+  return requests[0];
+}
+
+test('Pi sends the mapped ID and relay key to a local HTTP endpoint', async (t) => {
+  const { body, headers } = await localRequest(t);
+  assert.equal(body.model, 'vendor/a');
+  assert.equal(headers.authorization, 'Bearer test-a');
+});
+
+test('Pi applies relay compat and headers before the first request without losing provider defaults', async (t) => {
+  const { body, headers, url } = await localRequest(t, async ({ dir, path }) => {
+    const config = JSON.parse(await readFile(path, 'utf8'));
+    Object.assign(config.providers.openai.relays[0], {
+      api: 'openai-completions', headers: { 'user-agent': 'relay-ua', 'X-Relay': 'site' },
+      compat: { supportsStore: false, maxTokensField: 'max_tokens' },
+    });
+    await writeFile(path, JSON.stringify(config));
+    await writeFile(join(dir, 'models.json'), JSON.stringify({ providers: { openai: {
+      headers: { 'User-Agent': 'original-ua', 'X-Default': 'keep' },
+      compat: { sendSessionAffinityHeaders: true, supportsStore: true, maxTokensField: 'max_completion_tokens' },
+    } } }));
+  });
+  assert.equal(url, '/v1/chat/completions');
+  assert.equal(headers['user-agent'], 'relay-ua');
+  assert.equal(headers['x-relay'], 'site');
+  assert.equal(headers['x-default'], 'keep');
+  assert.ok(headers['x-session-affinity']);
+  assert.equal(headers.authorization, 'Bearer test-a');
+  assert.equal(body.model, 'vendor/a');
+  assert.ok(body.max_tokens > 0);
+  assert.equal(body.max_completion_tokens, undefined);
+  assert.equal(body.store, undefined);
+});
+
+test('real Pi: switching back from a special relay restores the custom provider baseline', async (t) => {
+  const { headers, body, url } = await localRequest(t, async ({ dir, path, baseUrl }) => {
+    const provider = 'example-ds';
+    const defaults = {
+      api: 'openai-completions', baseUrl, apiKey: 'dummy', headers: { 'User-Agent': 'default-ua' },
+      compat: { sendSessionAffinityHeaders: true, supportsStore: false, maxTokensField: 'max_tokens' },
+      models: [{ id: 'flash', name: 'Flash', reasoning: true, contextWindow: 1000000, maxTokens: 384000 }],
+    };
+    const relays = [
+      { id: 'special', name: 'Special', baseUrl, apiKey: 'special-key', headers: { 'User-Agent': 'special-ua', 'X-Special': 'true' },
+        compat: { maxTokensField: 'max_completion_tokens', sendSessionAffinityHeaders: false } },
+      { id: 'normal', name: 'Normal', baseUrl, apiKey: 'normal-key' },
+    ];
+    await writeFile(join(dir, 'models.json'), JSON.stringify({ providers: { [provider]: defaults } }));
+    await writeFile(path, JSON.stringify({ version: 1, providers: { [provider]: { current: 'special', relays } } }));
+    // Exercise the real runtime and registry; replace only the UI selection in print mode.
+    const plugin = join(dir, 'simulate.ts');
+    await writeFile(plugin, `
+      import relay from ${JSON.stringify(fileURLToPath(new URL('./index.ts', import.meta.url)))};
+      export default async function(pi) {
+        let command;
+        await relay({ ...pi, registerCommand(name, options) { command = options.handler; } });
+        pi.on('session_start', async (_, ctx) => {
+          if (ctx.model.compat.maxTokensField !== 'max_completion_tokens' || ctx.model.compat.sendSessionAffinityHeaders !== false) return;
+          await command('', { ...ctx, isIdle: () => true, ui: { ...ctx.ui, select: (_, choices) => choices[1] } });
+        });
+      }
+    `);
+    return { plugin, model: provider + '/flash' };
+  });
+  assert.equal(url, '/v1/chat/completions');
+  assert.equal(body.model, 'flash');
+  assert.ok(body.max_tokens > 0);
+  assert.equal(body.max_completion_tokens, undefined);
+  assert.equal(headers['user-agent'], 'default-ua');
+  assert.equal(headers['x-special'], undefined);
+  assert.equal(headers.authorization, 'Bearer normal-key');
+  assert.ok(headers['x-session-affinity']);
 });

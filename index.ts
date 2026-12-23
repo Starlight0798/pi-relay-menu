@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { validateHeaderName, validateHeaderValue } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -10,6 +11,8 @@ type Relay = {
   apiKey: string;
   api?: string;
   modelMap?: Record<string, string>;
+  headers?: Record<string, string>;
+  compat?: Record<string, unknown>;
 };
 
 type ProviderProfiles = {
@@ -48,6 +51,7 @@ async function loadConfig(): Promise<RelayConfig> {
       if (!Array.isArray(group?.relays) || !group.relays.every(isRelay)) {
         throw new Error(`${provider}: 中转站配置或 modelMap 无效，请检查模型 ID 是否为非空字符串`);
       }
+      for (const relay of group.relays) validateOverrides(relay);
       if (new Set(group.relays.map((r) => r.id)).size !== group.relays.length) {
         throw new Error(`${provider}: 中转站 id 重复`);
       }
@@ -55,6 +59,7 @@ async function loadConfig(): Promise<RelayConfig> {
     return { version: 1, providers: parsed.providers };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyConfig();
+    if (error instanceof SyntaxError) throw new Error(`${configPath()} 不是合法 JSON，请检查格式`);
     throw new Error(`无法读取 ${configPath()}: ${(error as Error).message}`);
   }
 }
@@ -70,12 +75,60 @@ function isRelay(value: unknown): value is Relay {
     typeof relay.baseUrl === "string" && typeof relay.apiKey === "string";
 }
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function validateOverrides(relay: Relay) {
+  const { headers, compat, name } = relay;
+  if (headers !== undefined) {
+    if (!isObject(headers)) throw new Error(`${name}: headers 必须是 JSON 对象`);
+    const seen = new Set<string>();
+    for (const [key, value] of Object.entries(headers)) {
+      const lower = key.toLowerCase();
+      if (seen.has(lower)) throw new Error(`${name}: headers 中有重复的请求头 ${key}`);
+      seen.add(lower);
+      try {
+        validateHeaderName(key);
+        if (lower === "__proto__" || typeof value !== "string" || !value.trim() || value.trimStart().startsWith("!")) throw new Error();
+        validateHeaderValue(key, value);
+      } catch {
+        throw new Error(`${name}: headers 必须使用合法的 HTTP 头名和非空字符串值，不支持 !命令`);
+      }
+    }
+  }
+  if (compat !== undefined) {
+    if (!isObject(compat)) throw new Error(`${name}: compat 必须是 JSON 对象`);
+    for (const [key, value] of Object.entries(compat)) {
+      if (!key.trim() || key === "__proto__" || value === null ||
+          (/^(supports|requires|sendSessionAffinityHeaders)/.test(key) && typeof value !== "boolean") ||
+          (key === "maxTokensField" && value !== "max_tokens" && value !== "max_completion_tokens") ||
+          (key === "thinkingFormat" && typeof value !== "string") ||
+          (nestedCompat.includes(key) && !isObject(value))) {
+        throw new Error(`${name}: compat.${key} 的值无效`);
+      }
+    }
+  }
+}
+
+// Match Pi's merge semantics for routing and chat-template dictionaries.
+const nestedCompat = ["openRouterRouting", "vercelGatewayRouting", "chatTemplateKwargs", "chatTemplateArgs"];
+function mergeCompat(base: Relay["compat"], patch: Relay["compat"]) {
+  if (!patch) return base;
+  const merged = { ...base, ...patch };
+  for (const key of nestedCompat) {
+    const original = base?.[key], override = patch[key];
+    if (isObject(original) && isObject(override)) merged[key] = { ...original, ...override };
+  }
+  return merged;
+}
+
 async function saveConfig(config: RelayConfig): Promise<void> {
   const dir = agentDir();
   await mkdir(dir, { recursive: true });
   const target = configPath();
   const temp = `${target}.${process.pid}.tmp`;
-  await writeFile(temp, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  await writeFile(temp, `${JSON.stringify(config, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
   await rename(temp, target);
 }
 
@@ -109,16 +162,44 @@ async function chooseProvider(config: RelayConfig, preferred: string | undefined
 // A different Pi process can change the file without switching this session's endpoint.
 type Runtime = { pi: ExtensionAPI; active: Map<string, Relay> };
 
-function registerRelay({ pi, active }: Runtime, provider: string, relay: Relay) {
-  // Omit models so Pi keeps the provider's original catalog and capabilities.
-  pi.registerProvider(provider, {
-    baseUrl: relay.baseUrl, apiKey: relay.apiKey, ...(relay.api ? { api: relay.api } : {}),
-  });
-  active.set(provider, relay);
+function needsCatalog(relay: Relay) {
+  return !!relay.api || Object.keys(relay.compat ?? {}).length > 0;
+}
+
+function relayModels(registry: ExtensionContext["modelRegistry"], provider: string, relay: Relay) {
+  const chat = registry.getModelsOfType("chat", provider).filter((m) => m.api !== "pi-virtual");
+  if (!chat.length) throw new Error(`${provider} 没有可应用 compat 或 api 的聊天模型`);
+  // Supplying models replaces the whole catalog. Preserve all model types and metadata.
+  return [
+    ...chat.map((model) => ({
+      ...model, baseUrl: relay.baseUrl, api: relay.api || model.api,
+      compat: mergeCompat(model.compat, relay.compat),
+    })),
+    ...registry.getModelsOfType("image", provider).map((model) => ({ ...model, baseUrl: relay.baseUrl })),
+    ...registry.getModelsOfType("classifier", provider).map((model) => ({ ...model, baseUrl: relay.baseUrl })),
+  ];
+}
+
+function registerRelay({ pi, active }: Runtime, provider: string, relay: Relay, ctx?: ExtensionContext) {
+  // Pi retains absent registration fields. Remove our previous overlay before reading
+  // the baseline so neither headers nor copied model capabilities leak across sites.
+  const previous = active.get(provider);
+  const oldConfig = previous && ctx?.modelRegistry.getRegisteredProviderConfig(provider);
+  if (previous) pi.unregisterProvider(provider);
+  try {
+    const models = ctx && needsCatalog(relay) ? relayModels(ctx.modelRegistry, provider, relay) : undefined;
+    pi.registerProvider(provider, {
+      baseUrl: relay.baseUrl, apiKey: relay.apiKey, headers: relay.headers, models,
+    });
+    active.set(provider, relay);
+  } catch (error) {
+    if (oldConfig) pi.registerProvider(provider, oldConfig);
+    throw error;
+  }
 }
 
 async function applyRelay(runtime: Runtime, ctx: ExtensionContext, provider: string, relay: Relay) {
-  registerRelay(runtime, provider, relay);
+  registerRelay(runtime, provider, relay, ctx);
 
   const currentModel = ctx.model;
   if (currentModel?.provider === provider) {
@@ -231,16 +312,61 @@ async function editRelay(runtime: Runtime, ctx: ExtensionContext): Promise<void>
   if (runtime.active.get(provider)?.id === relay.id) await applyRelay(runtime, ctx, provider, relay);
 }
 
-async function mapModel({ active }: Runtime, ctx: ExtensionContext) {
+async function chooseRelay({ active }: Runtime, ctx: ExtensionContext, title: string) {
   const config = await loadConfig();
   const choices = Object.entries(config.providers).flatMap(([provider, group]) =>
     group.relays.map((relay) => ({ provider, relay, label: `${provider} / ${relayLabel(relay, active.get(provider)?.id === relay.id)}` })),
   );
   if (!choices.length) return ctx.ui.notify("请先运行 /relay add 添加中转站", "warning");
   const labels = choices.map(({ label }, i) => `${i + 1}. ${label}`);
-  const selected = await ctx.ui.select("配置模型映射：选择中转站", labels);
+  const selected = await ctx.ui.select(`${title}：选择中转站`, labels);
   if (!selected) return;
-  const { provider, relay } = choices[labels.indexOf(selected)];
+  return { config, ...choices[labels.indexOf(selected)] };
+}
+
+async function advanced(runtime: Runtime, ctx: ExtensionContext) {
+  const choice = await chooseRelay(runtime, ctx, "高级配置");
+  if (!choice) return;
+  const { provider, relay, config } = choice;
+  const action = await ctx.ui.select(`${relay.name}：仅编辑本站覆盖项`, ["User-Agent", "headers", "compat"]);
+  if (!action) return;
+  const field = action === "compat" ? "compat" : "headers";
+  if (action === "User-Agent") {
+    const headers = { ...relay.headers };
+    const key = Object.keys(headers).find((k) => k.toLowerCase() === "user-agent") ?? "User-Agent";
+    const ua = (await ctx.ui.editor("User-Agent（清空恢复继承）", headers[key] ?? ""))?.trim();
+    if (ua === undefined) return;
+    if (ua) headers[key] = ua;
+    else delete headers[key];
+    relay.headers = headers;
+  } else {
+    const text = await ctx.ui.editor(`${relay.name} / ${field}（JSON 对象；{} 恢复继承）`, JSON.stringify(relay[field] ?? {}, null, 2));
+    if (text === undefined) return;
+    try {
+      relay[field] = JSON.parse(text);
+    } catch {
+      throw new Error(`${field} 不是合法 JSON，未保存`);
+    }
+  }
+  validateOverrides(relay);
+  if (!Object.keys(relay[field] ?? {}).length) delete relay[field];
+  if (!(await ctx.ui.confirm("保存高级配置？", `${provider} / ${relay.name}：${action}`))) return;
+  const current = runtime.active.get(provider);
+  if (current?.id === relay.id) {
+    if (current.baseUrl !== relay.baseUrl || current.apiKey !== relay.apiKey) {
+      throw new Error("本站地址或凭据已在别处更改，请先重新选择中转站");
+    }
+    await applyRelay(runtime, ctx, provider, relay);
+  }
+  await saveConfig(config);
+  ctx.ui.notify(`${relay.name}：已保存 ${action}`, "info");
+}
+
+async function mapModel(runtime: Runtime, ctx: ExtensionContext) {
+  const choiceRelay = await chooseRelay(runtime, ctx, "配置模型映射");
+  if (!choiceRelay) return;
+  const { active } = runtime;
+  const { provider, relay, config } = choiceRelay;
   const map = new Map(Object.entries(relay.modelMap ?? {}));
   const ids = new Set(map.keys()); // Include stale mappings so they can still be removed.
   if (ctx.model?.provider === provider) ids.add(ctx.model.id);
@@ -298,12 +424,26 @@ export default async function (pi: ExtensionAPI) {
     });
   }
 
+  // The model registry is first accessible at session_start. On registration Pi
+  // refreshes the selected model; no model selection or default change is needed.
+  pi.on("session_start", (_event, ctx) => {
+    for (const [provider, relay] of runtime.active) {
+      if (!needsCatalog(relay)) continue;
+      try {
+        registerRelay(runtime, provider, relay, ctx);
+      } catch (error) {
+        ctx.ui.notify(`${provider}：无法应用高级配置：${(error as Error).message}`, "error");
+      }
+    }
+  });
+
   pi.registerCommand("relay", {
-    description: "切换中转站；map 配置模型映射，add/edit/remove 管理站点",
+    description: "切换中转站；advanced 设置 User-Agent/headers/compat，map 映射模型，add/edit/remove 管理站点",
     handler: async (args, ctx) => {
       try {
         if (!ctx.isIdle()) return ctx.ui.notify("请等当前请求结束后再操作中转站", "warning");
         const action = args.trim().toLowerCase();
+        if (action === "advanced") return await advanced(runtime, ctx);
         if (action === "map") return await mapModel(runtime, ctx);
         if (action === "add") return await addRelay(runtime, ctx);
         if (action === "remove") return await removeRelay(runtime, ctx);
