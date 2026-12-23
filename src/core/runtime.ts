@@ -124,7 +124,7 @@ async function applyPlan(runtime: Runtime, ctx: ExtensionContext, plan: Map<stri
   }
 }
 
-export function makeCommit(runtime:Runtime, ctx:ExtensionContext, base:RelayConfig):Commit {
+export function makeCommit(runtime:Runtime, ctx:ExtensionContext, base:RelayConfig, onSaved?:(saved:RelayConfig)=>void):Commit {
   return async (next, reason) => {
     validateConfig(next);
     const plan = reason === 'restore' ? new Map([...new Set([...runtime.active.keys(), ...Object.keys(next.providers)])].map(p=> {
@@ -157,6 +157,7 @@ export function makeCommit(runtime:Runtime, ctx:ExtensionContext, base:RelayConf
       return applyPlan(runtime,ctx,plan);
     });
     runtime.settings = saved.settings;
+    onSaved?.(saved);
     status(runtime,ctx);
   };
 }

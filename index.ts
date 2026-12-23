@@ -10,10 +10,11 @@ export default async function relayMenu(pi: ExtensionAPI) {
     if (busy || !ctx.isIdle()) return ctx.ui.notify('请等当前操作结束后再管理中转站', 'warning');
     busy = true;
     try {
-      const base = await loadConfig();
-      const config = structuredClone(base);
-      const commit = makeCommit(runtime, ctx, base);
-      await menu({ctx, config, active:runtime.active, commit}, args.trim());
+      let base = await loadConfig();
+      await menu({ctx, config:base, active:runtime.active,
+        commit: (next, reason) => makeCommit(runtime, ctx, base, saved => { base = saved; })(next, reason),
+        snapshot: () => base,
+      }, args.trim());
     } catch (error) {
       if (!(error instanceof Cancelled)) ctx.ui.notify(`中转站操作失败：${(error as Error).message}`, 'error');
     } finally {

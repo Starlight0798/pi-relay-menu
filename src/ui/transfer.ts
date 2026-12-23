@@ -75,12 +75,17 @@ async function chooseSubset(ctx: ExtensionContext, config: RelayConfig) {
     return;
   }
   const selected = new Set<Relay>();
+  const privacy = ['完整导出', '脱敏导出（仅供查看）'];
   while (true) {
     const options = rows.map(({ provider, relay }, i) => `${selected.has(relay) ? '[✓]' : '[ ]'} ${i + 1}. ${provider} · ${relay.name} (${relay.id})`);
     const done = `导出已选线路（${selected.size}）`;
     const choice = await ctx.ui.select('选择线路（多选，Esc 取消）', selected.size ? [...options, done] : options);
     if (!choice) return;
-    if (choice === done) return subset(config, selected);
+    if (choice === done) {
+      const mode = await ctx.ui.select('选定线路的导出方式', privacy);
+      if (!mode) continue;
+      return {output:subset(config, selected),redacted:mode===privacy[1]};
+    }
     const { relay } = rows[options.indexOf(choice)];
     if (!selected.delete(relay)) selected.add(relay);
   }
@@ -115,14 +120,9 @@ export async function transfer(ctx: ExtensionContext, config: RelayConfig, commi
     return;
   }
 
-  const output = action === partial ? await chooseSubset(ctx, config) : config;
-  if (!output) return;
-  let redacted = action === masked;
-  if (action === partial) {
-    const privacy = await ctx.ui.select('选定线路的导出方式',[full,masked]);
-    if (!privacy) return;
-    redacted = privacy === masked;
-  }
+  const selection = action === partial ? await chooseSubset(ctx, config) : {output:config,redacted:action===masked};
+  if (!selection) return;
+  const {output,redacted} = selection;
   const path = (await ctx.ui.input('导出到新文件（不会覆盖已有文件）', 'relays.json'))?.trim();
   if (!path || !await ctx.ui.confirm(action, redacted
     ? '仅保留 Provider、线路名称和站点来源（协议、主机、端口），请检查名称是否含敏感信息。此文件不能用于恢复。'

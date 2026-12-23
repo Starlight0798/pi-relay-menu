@@ -113,7 +113,41 @@ test('HTTP requires consent, auth conflicts are not routed through a relay',asyn
   await f.start();
   assert.equal(f.registered.has('q'),false);
   assert.match(f.errors[0],/auth.json/);
-  await f.run('add',[],['p','plain','http://insecure.test','dummy',''],false);
+  await f.run('add',[1],['p','plain','http://insecure.test','dummy',''],false);
   assert.deepEqual(await loadConfig(),f.data);
   assert.match(JSON.stringify(f.prompts),/HTTP 明文/);
+});
+
+test('Esc pops only one screen, explicit back works, repeated saves bind the latest draft', async t=>{
+  const f=await setup(t);
+  await f.start();
+  await f.run('', ['管理中转站',1,'编辑基本','名称','名称','备注',undefined,'删除线路','收藏置顶','← 返回上一级',undefined,'插件设置','状态栏','排序','名称',undefined,'b.test'],[undefined,'B','第二次保存'],false);
+  const config=await loadConfig();
+  const b=config.providers.p.relays[1];
+  assert.deepEqual([b.name,b.note,b.favorite,config.providers.p.current],['B','第二次保存',true,'b']);
+  assert.deepEqual(config.settings,{hideStatus:true,sort:'name'});
+  assert.match(f.prompts.at(-1),/已切换到 B/);
+  assert.deepEqual(f.errors,[]);
+});
+
+test('cancelled draft never leaks into a later save; add Esc does not implicitly save', async t=>{
+  const f=await setup(t);
+  await f.start();
+  f.ctx.ui.editor=()=>'{"X-Test":"discard"}';
+  await f.run('', ['+ 添加',undefined,'管理中转站',0,'高级配置','headers',undefined,'收藏置顶',undefined,undefined,undefined],['p','new','https://new.test','new-key',''],false);
+  const {relays}= (await loadConfig()).providers.p;
+  assert.equal(relays.length,2);
+  assert.equal(relays[0].headers,undefined);
+  assert.equal(relays[0].favorite,true);
+  assert.deepEqual(f.errors,[]);
+});
+
+test('nested provider, site, diagnostics, import and backup screens all return to the caller', async t=>{
+  const f=await setup(t);
+  await f.start();
+  await f.run('', ['全部 Provider','q  /','站点管理',0,'站点诊断',undefined,undefined,undefined,'Provider 设置',0,undefined,undefined,'导入与导出',undefined,'备份与恢复',undefined,undefined,undefined,'管理中转站',1,'删除线路',0,'切换到本站']);
+  const saved=await loadConfig();
+  assert.equal(saved.providers.p.relays.length,1);
+  assert.match(f.prompts.at(-1),/已切换到/);
+  assert.deepEqual(f.errors,[]);
 });

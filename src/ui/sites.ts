@@ -1,6 +1,8 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { Relay, RelayConfig, Commit } from '../core/types.ts';
 import { diagnostics } from '../diagnostics/index.ts';
+import type { Menu } from './profiles.ts';
+import { close, screen } from './navigation.ts';
 
 type Line = { provider: string; relay: Relay; path: string; current: boolean; active: boolean };
 
@@ -81,7 +83,7 @@ async function newOrigin(ctx: ExtensionContext, origin: string): Promise<string 
   if (target !== origin) return target;
 }
 
-export async function sites(ctx: ExtensionContext, config: RelayConfig, active: Map<string, Relay>, commit: Commit): Promise<void> {
+export async function sites(ctx: ExtensionContext, config: RelayConfig, active: Map<string, Relay>, commit: Commit, menu?: Menu, selectedOrigin?: string): Promise<void> {
   const groups = new Map<string, Line[]>();
   for (const [provider, profiles] of Object.entries(config.providers)) {
     for (const relay of profiles.relays) {
@@ -98,13 +100,21 @@ export async function sites(ctx: ExtensionContext, config: RelayConfig, active: 
   const entries = [...groups];
   const labels = entries.map(([origin, lines]) =>
     `${origin} · ${lines.length} 条线路 · ${[...byProvider(lines).keys()].join('、')}${lines.some(l => l.active) ? '（会话生效）' : ''}`);
-  const site = await ctx.ui.select('站点管理（按协议、域名和端口分组）', labels);
+  if (selectedOrigin && !groups.has(selectedOrigin)) return;
+  const site = selectedOrigin ? labels[entries.findIndex(([o]) => o === selectedOrigin)] :
+    await ctx.ui.select('站点管理（按协议、域名和端口分组）', labels);
   if (!site) return;
   const [origin, lines] = entries[labels.indexOf(site)];
+  if (menu && !selectedOrigin) {
+    return screen(menu,'站点操作', d => sites(d.ctx,d.config,d.active,d.commit,d,origin));
+  }
   const actions = ['批量切换', '批量更新 API Key', '编辑备注', '添加收藏', '取消收藏', '修改站点地址', '停用', '启用', '删除', '站点诊断'];
   const action = await ctx.ui.select([origin, ...lines.map(describe)].join('\n'), actions);
   if (!action) return;
-  if (action === '站点诊断') return diagnostics(ctx, siteConfig(config, lines));
+  if (action === '站点诊断') {
+    if (!menu) return diagnostics(ctx,siteConfig(config,lines));
+    return screen(menu,'站点诊断',d => diagnostics(d.ctx,siteConfig(config,lines)));
+  }
 
   const candidates = lines.filter(({ relay }) => {
     switch (action) {
@@ -192,5 +202,6 @@ export async function sites(ctx: ExtensionContext, config: RelayConfig, active: 
   const now = Date.now();
   selected.forEach(update);
   await commit(config, action === '删除' ? 'delete' : action === '批量切换' ? 'change' : 'edit');
+  if (menu && action === '批量切换') close(menu);
   ctx.ui.notify(`已完成：${action}（${selected.length} 条线路）`, 'info');
 }

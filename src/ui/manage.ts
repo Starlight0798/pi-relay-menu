@@ -3,8 +3,10 @@ import type { Relay } from '../core/types.ts';
 import { checkUrl } from '../core/validation.ts';
 import { diagnostics } from '../diagnostics/index.ts';
 import { activate, advanced, mapModel, type Choice, type Menu } from './profiles.ts';
+import { close, screen } from './navigation.ts';
 
-export async function add({ctx,config,commit}: Menu, preferred?: string) {
+export async function add(m: Menu, preferred?: string) {
+  const {ctx,config,commit} = m;
   const ui = ctx.ui;
   const suggested = preferred || ctx.model?.provider || 'openai';
   const input = await ui.input('Provider 名称（回车沿用提示）',suggested);
@@ -24,12 +26,16 @@ export async function add({ctx,config,commit}: Menu, preferred?: string) {
   if (api.trim()) relay.api=api.trim();
   const group=config.providers[provider]??={relays:[]};
   group.relays.push(relay);
-  const hint=group.relays.length===1 && !group.models ? '\n新 Provider 尚无模型？选「否」仅保存，再用 /relay provider 配置默认协议和聊天模型。' : '';
-  if (await ui.confirm('立即使用？',`${provider} / ${name}${hint}`)) {
+  const hint=group.relays.length===1 && !group.models ? '\n新 Provider 可先仅保存，再用 /relay provider 配置协议和模型。' : '';
+  const actions = ['保存并切换到此线路', '仅保存，不切换'];
+  const choice = await ui.select(`添加线路 · ${provider} / ${name}\n${baseUrl}${hint}`, actions);
+  if (!choice) return;
+  if (choice === actions[0]) {
     group.current=relay.id;
     relay.lastUsed=Date.now();
   }
   await commit(config);
+  if (choice === actions[0]) close(m);
   ui.notify(`已添加 ${name}`,'info');
 }
 
@@ -79,6 +85,13 @@ export async function remove({ctx,config,active,commit}:Menu, {provider,relay:r}
   ctx.ui.notify(`已${action} ${r.name}`,'info');
 }
 
+// Rebind by ID on each redraw: labels, sorting and even existence can change.
+export function lineScreen(m: Menu, {provider,relay}: Choice, title: string, render: (m:Menu,c:Choice)=>Promise<void>) {
+  return screen(m, title, async draft => {
+    const live = draft.config.providers[provider]?.relays.find(r => r.id === relay.id);
+    if (live) await render(draft, {provider,relay:live});
+  });
+}
 export async function manage(m:Menu,c:Choice) {
   const {ctx,config,commit}=m;
   const {provider,relay:r}=c;
@@ -91,10 +104,10 @@ export async function manage(m:Menu,c:Choice) {
       if (!r.disabled) return activate(m,c);
       delete r.disabled;
       break;
-    case 1: return edit(m,c);
-    case 2: return mapModel(m,c);
-    case 3: return advanced(m,c);
-    case 4: return diagnostics(ctx,config,provider,r.id);
+    case 1: return lineScreen(m, c, '编辑线路', edit);
+    case 2: return lineScreen(m, c, '模型映射', mapModel);
+    case 3: return lineScreen(m, c, '高级配置', advanced);
+    case 4: return screen(m,'线路诊断', d => diagnostics(d.ctx,d.config,provider,r.id));
     case 5: r.favorite=!r.favorite; break;
     case 6: {
       const name=(await ctx.ui.input('新名称（复制本站全部配置，含 Key）'))?.trim();

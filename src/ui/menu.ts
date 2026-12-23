@@ -1,6 +1,7 @@
 import { diagnostics, latencyLabels } from '../diagnostics/index.ts';
 import { activate, advanced, choose, label, mapModel, type Menu } from './profiles.ts';
-import { add, edit, manage, remove } from './manage.ts';
+import { add, edit, lineScreen, manage, remove } from './manage.ts';
+import { screen, type Navigation } from './navigation.ts';
 import { providerSettings } from './provider.ts';
 import { sites } from './sites.ts';
 import { backups, transfer } from './transfer.ts';
@@ -49,37 +50,51 @@ async function overview(m:Menu) {
   return selected ? providers[rows.indexOf(selected)] : undefined;
 }
 
-export async function menu(m: Menu, command:string) {
-  const {ctx,config,commit,active}=m;
-  const action=command.toLowerCase();
-  const shortcuts={edit,remove,map:mapModel,advanced,manage};
-  if (Object.hasOwn(shortcuts,action)) {
-    const c=await choose(m,'选择线路');
-    if (c) await shortcuts[action as keyof typeof shortcuts](m,c);
-    return;
-  }
-  const tools:Record<string,()=>Promise<void>>={
-    sites:()=>sites(ctx,config,active,commit),
-    test:()=>diagnostics(ctx,config),
-    transfer:()=>transfer(ctx,config,commit),
-    backup:()=>backups(ctx,config,commit),
-    settings:()=>settings(m),
-    provider:()=>providerSettings(m),
-  };
-  if (Object.hasOwn(tools,action)) return tools[action]();
+const shortcuts = { edit, remove, map:mapModel, advanced, manage };
+function lines(m: Menu, action: keyof typeof shortcuts) {
+  return screen(m, '管理中转站', async d => {
+    const c = await choose(d,'选择线路 · 含停用线路');
+    if (!c) return;
+    if (action === 'remove') return remove(d,c);
+    const title = {edit:'编辑线路', map:'模型映射', advanced:'高级配置', manage:'线路操作'}[action];
+    return lineScreen(d,c,title,shortcuts[action]);
+  });
+}
+
+const tools: Record<string, (m:Menu)=>Promise<void>> = {
+  sites: d => sites(d.ctx,d.config,d.active,d.commit,d),
+  test: d => diagnostics(d.ctx,d.config),
+  transfer: d => transfer(d.ctx,d.config,d.commit),
+  backup: d => backups(d.ctx,d.config,d.commit),
+  settings, provider:providerSettings,
+};
+
+function providers(m:Menu):Promise<void> {
+  return screen(m, '全部 Provider', async d => {
+    const provider = await overview(d);
+    if (provider) await home(d,provider);
+  });
+}
+
+export async function menu(input: Menu, command:string) {
+  const nav: Navigation = {ctx:input.ctx, snapshot:input.config, closed:false, path:[]};
+  const m: Menu = {...input, nav, config:structuredClone(input.config), async commit(next,reason) {
+    await input.commit(next,reason);
+    nav.snapshot = input.snapshot?.() ?? structuredClone(next);
+  }};
+  const action = command.toLowerCase();
+  if (Object.hasOwn(shortcuts,action)) return lines(m,action as keyof typeof shortcuts);
+  if (Object.hasOwn(tools,action)) return screen(m,'',tools[action]);
   if (action==='add') return add(m);
-  let provider=ctx.model?.provider ?? Object.keys(config.providers)[0] ?? 'openai';
-  if (action==='overview') {
-    const p=await overview(m);
-    if (!p) return;
-    provider=p;
-  } else if (command) {
-    if (!Object.hasOwn(config.providers,command)) return ctx.ui.notify('找不到该 Provider，请使用 /relay 查看菜单','warning');
-    provider=command;
-  }
-  const latencies=await latencyLabels(config,()=>ctx.ui.notify('无法读取诊断缓存，本次不显示延迟','warning'));
-  let query='';
-  for (;;) {
+  if (action==='overview') return providers(m);
+  if (command && !Object.hasOwn(m.config.providers,command)) return m.ctx.ui.notify('找不到该 Provider，请使用 /relay 查看菜单','warning');
+  return home(m,command || m.ctx.model?.provider || Object.keys(m.config.providers)[0] || 'openai');
+}
+
+function home(parent: Menu, provider: string, query=''):Promise<void> {
+  return screen(parent, query ? '搜索结果' : '', async m => {
+    const {ctx,config,active}=m;
+    const latencies=await latencyLabels(config,()=>ctx.ui.notify('无法读取诊断缓存，本次不显示延迟','warning'));
     const group=config.providers[provider];
     const current=active.get(provider)?.id;
     const sort=config.settings?.sort ?? 'recent';
@@ -92,27 +107,31 @@ export async function menu(m: Menu, command:string) {
       return `${i+1}. ${label({provider,relay},active)}${suffix?' · '+suffix:''}`;
     });
     const actions=[query?'清除搜索':'搜索线路','+ 添加中转站','管理中转站','全部 Provider','站点管理','线路诊断','导入与导出','备份与恢复','插件设置','Provider 设置 · 默认值与自定义模型'];
-    const title=`切换 ${provider} · ${choices.length}/${enabled.length} 线路 · ${enabled.filter(r=>r.favorite).length} 收藏`;
-    const selected=await ctx.ui.select(title,[...rows,...actions]);
+    if (m.home) {
+      m.home.lines = rows.length;
+      m.home.ids = [...choices.map(r=>`relay:${r.id}`), ...actions.slice(1).map(a=>`action:${a}`)];
+    }
+    const visibleActions=ctx.mode==='tui' ? actions.slice(1) : actions;
+    const title=`${provider} · ${choices.length}/${enabled.length} 线路 · ${enabled.filter(r=>r.favorite).length} 收藏${query?' · 搜索：'+query:''}`;
+    const selected=await ctx.ui.select(title,[...rows,...visibleActions]);
     if (!selected) return;
     const relay=choices[rows.indexOf(selected)];
+    if (relay && m.home?.manage) return lineScreen(m,{provider,relay},'线路操作',manage);
     if (relay) return activate(m,{provider,relay});
     switch(actions.indexOf(selected)) {
-      case 0: query=query?'':(await ctx.ui.input('搜索名称、域名、备注'))?.trim()??''; break;
-      case 1: return add(m,provider);
-      case 2: {
-        const c=await choose(m,'管理中转站 · 包含停用线路');
-        if (c) return manage(m,c);
+      case 0: {
+        if (query) { query=''; return; }
+        const text = (await ctx.ui.input('搜索名称、域名、备注'))?.trim();
+        if (text) await home(m,provider,text);
         break;
       }
-      case 3: provider=await overview(m)??provider; query=''; break;
-      case 4: return tools.sites();
-      case 5: return tools.test();
-      case 6: return tools.transfer();
-      case 7: return tools.backup();
-      case 8: return tools.settings();
-      case 9: return tools.provider();
-      default: return;
+      case 1: return add(m,provider);
+      case 2: return lines(m,'manage');
+      case 3: return providers(m);
+      default: {
+        const key=['sites','test','transfer','backup','settings','provider'][actions.indexOf(selected)-4];
+        return screen(m,'',tools[key]);
+      }
     }
-  }
+  });
 }

@@ -25,9 +25,16 @@ async function scope(ctx: ExtensionContext, available: Target[]) {
   const names = available.map((target, i) => `${i + 1}. ${label(target)}`);
   const all = `全部候选线路（${names.length}）`;
   const batch = "批量选择…";
-  const choice = await ctx.ui.select("选择诊断范围（已排除停用线路）", [all, batch, ...names]);
-  if (choice === all) return available;
-  if (choice !== batch) return available.filter((_, i) => names[i] === choice);
+  for (;;) {
+    const choice = await ctx.ui.select('选择诊断范围（已排除停用线路）', [all, batch, ...names]);
+    if (choice === all) return available;
+    if (choice !== batch) return available.filter((_, i) => names[i] === choice);
+    const selected = await batchScope(ctx, names, available);
+    if (selected?.length) return selected;
+  }
+}
+
+async function batchScope(ctx: ExtensionContext, names: string[], available: Target[]) {
   const checked = new Set<number>();
   while (true) {
     const items = names.map((name, i) => `${checked.has(i) ? "✓" : "○"} ${name}`);

@@ -46,7 +46,7 @@ test('add inactive, set defaults and models separately, then map a model before 
   const f = fixture({});
   await f.run('provider');
   assert.match(f.prompts[0], /\/relay add/);
-  await f.run('add', [], {inputs:['custom','A',relay.baseUrl,relay.apiKey,''], confirm:false});
+  await f.run('add', [1], {inputs:['custom','A',relay.baseUrl,relay.apiKey,''], confirm:false});
   assert.equal(f.group().current, undefined);
   const defaults = {api, headers:{Authorization:'secret-header'}, compat:{supportsStore:false}};
   await f.run('provider', ['custom','defaults'], {text:JSON.stringify(defaults)});

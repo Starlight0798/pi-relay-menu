@@ -2,8 +2,10 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { Relay, RelayConfig, Commit } from '../core/types.ts';
 import { resolveRelay } from '../core/provider.ts';
 import { validateOverrides } from '../core/validation.ts';
+import { close, type Navigation } from './navigation.ts';
+import type { HomeActions } from './picker.ts';
 
-export type Menu = { ctx: ExtensionContext; config: RelayConfig; active: Map<string, Relay>; commit: Commit };
+export type Menu = { ctx: ExtensionContext; config: RelayConfig; active: Map<string, Relay>; commit: Commit; nav?: Navigation; home?: HomeActions; snapshot?: () => RelayConfig };
 export type Choice = { provider: string; relay: Relay };
 
 export function label({provider,relay:r}:Choice, active:Map<string,Relay>) {
@@ -20,11 +22,13 @@ export async function choose(m:Menu, title:string, only?:string) {
   return answer && choices[labels.indexOf(answer)] || undefined;
 }
 
-export async function activate({config,commit,ctx}:Menu, {provider,relay}:Choice) {
+export async function activate(m:Menu, {provider,relay}:Choice) {
+  const {config,commit,ctx}=m;
   if (relay.disabled) throw new Error('本站已停用，请先启用');
   config.providers[provider].current=relay.id;
   relay.lastUsed=Math.max(Date.now(), (relay.lastUsed ?? 0) + 1);
   await commit(config);
+  close(m);
   ctx.ui.notify(`${provider} 已切换到 ${relay.name}`,'info');
 }
 
