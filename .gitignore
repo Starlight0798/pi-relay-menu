@@ -2,4 +2,7 @@ node_modules/
 *.log
 .DS_Store
 relay-profiles.json
+relay-profiles.json.*
+relay-diagnostics.json*
+relays.json
 .pi/

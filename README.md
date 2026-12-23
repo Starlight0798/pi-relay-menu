@@ -1,72 +1,50 @@
 # pi-relay-menu
 
-一个跨平台的 Pi extension，用于通过交互菜单切换多个 API 中转站。
+在 Pi 里输入 **`/relay`**，直接选择当前 Provider 的线路，或在菜单下方管理所有站点。不改 Provider 名称，沿用 Pi 内置及 `models.json` 的模型列表。无需本地代理、常驻服务或第三方运行时依赖。
 
-## 特性
+## 安装或升级
 
-- `Ctrl+Shift+R` 打开中转站选择菜单；无需记忆 relay ID。
-- `/relay` 切换，`/relay add` 添加，`/relay edit` 编辑，`/relay remove` 删除。
-- `/relay map` 选择站点和 Pi 模型，单独配置该站使用的模型 ID。
-- `/relay advanced` 单独配置本站 `User-Agent`、其他 `headers` 和 `compat`。
-- URL 和 API Key 明文保存在 `relay-profiles.json`，符合个人本地使用的简单配置需求。
-- 复用 Pi 内置及 `models.json` 的模型列表和默认设置，不写入 `models.json` 或 `auth.json`。
-- 只使用 Node.js 标准库和 Pi Extension API；macOS、Windows、Linux 共用同一份代码。
-- 配置写入采用临时文件 + rename，避免中途写坏 JSON。
+在终端执行其中一条：
 
-## 安装
-
-在 Pi 中执行：
-
-```text
-/package install https://github.com/Starlight0798/pi-relay-menu
+```sh
+pi install https://github.com/Starlight0798/pi-relay-menu
+pi update https://github.com/Starlight0798/pi-relay-menu
 ```
 
-也可以手动安装：
+在已打开的 Pi 中执行 `/reload`。v0.2.0 是多文件扩展，如果以前只手动复制过 `index.ts`，请先移除旧的单文件副本，改用整包安装。不要同时加载两份扩展。
 
-```bash
-mkdir -p ~/.pi/agent/extensions/pi-relay-menu
-curl -fsSL https://raw.githubusercontent.com/Starlight0798/pi-relay-menu/main/index.ts \
-  -o ~/.pi/agent/extensions/pi-relay-menu/index.ts
-```
+macOS、Linux 默认使用 `~/.pi/agent/relay-profiles.json`，Windows 使用 `%USERPROFILE%\.pi\agent\relay-profiles.json`。可使用 `PI_CODING_AGENT_DIR` 指定 Pi 配置目录。原有 v1 配置无需迁移。插件不修改 `models.json` 或 `auth.json`。
 
-然后在 Pi 中执行 `/reload`，或重新启动 Pi。
+## 快速开始
 
-Windows 的配置目录默认也是：
+1. `/relay` → **添加中转站**。输入 Pi 已有的 Provider（如 `openai`）、线路名称、Base URL、明文 Key，可选填 API 协议。确认是否立即使用。自定义 Provider 的模型定义仍需在 Pi 中配置。
+2. `/relay` → 选择一条线路即可切换。列表优先显示本会话当前线路、收藏，其余默认按最近使用排序。可按名称、域名、备注模糊搜索；已停用线路仅在管理菜单中显示。
+3. `/model` 换模型时状态栏跟随当前 Provider，显示线路及已配置的模型别名；没有匹配的覆盖时不显示。可在插件设置关闭。
 
-```text
-%USERPROFILE%/.pi/agent/relay-profiles.json
-```
+`Ctrl+Shift+R` 也可以打开菜单，是否可用取决于终端。下列子命令均为可选快捷入口。
 
-如果使用 `pi --agent-dir` 或 `PI_CODING_AGENT_DIR`，配置文件会跟随该 agent directory。
+| 菜单 | 命令 | 用途 |
+|---|---|---|
+| 切换 | `/relay openai` | 指定 Provider，不改变当前所选模型 |
+| 管理中转站 | `/relay manage` | 收藏、备注、复制、启停、编辑、删除，按序号区分重名项 |
+| 基本操作 | `/relay add`、`/relay edit`、`/relay remove` | 逐字段编辑；旧 Key 不回显，空白不改 Key，Esc 取消 |
+| 模型映射、协议配置 | `/relay map`、`/relay advanced` | 见下文 |
+| 全部 Provider | `/relay overview` | 查看本会话线路及启用数量，选中后快速切换 |
+| 站点管理 | `/relay sites` | 跨 Provider 多选、批量切换、更新 Key、改地址、备注、收藏、启停、删除与诊断 |
+| 线路诊断 | `/relay test` | 单条、多选或全部启用线路，默认不发请求 |
+| 导入与导出 | `/relay transfer` | 文件或粘贴导入，完整、局部、脱敏导出 |
+| 备份与恢复 | `/relay backup` | 手动备份、查看并恢复快照 |
+| 插件设置 | `/relay settings` | 状态栏、排序、诊断超时（1–60 秒） |
 
-## 使用
+**批量操作：** 按协议、主机、端口分组，保留各自的路径和 Key；只有主动选择批量更新 Key 才统一替换。一个 Provider 同时只选一条线路。停用或删除当前线路会撤销对应覆盖、恢复原 Provider 配置，不会自动挑选其他站点。切换与修改只改变当前会话和磁盘配置，其他已打开会话保持原选择，需自行切站或 `/reload`。
 
-首次添加中转站：
+## 诊断与数据迁移
 
-```text
-/relay add
-```
-
-按提示填写：
-
-1. Provider 名称，例如 `openai`；
-2. 菜单显示名称；
-3. Base URL；
-4. API Key；
-5. 可选 API 类型。
-
-切换：
-
-```text
-Ctrl+Shift+R
-```
-
-或者：
-
-```text
-/relay
-/relay openai
-```
+- 网络测试直连目标，检查 DNS、TCP 和 HTTPS 的 TLS，不发送 Key。手动模型列表检查需要确认发送 Key；不支持列表接口不代表模型不可用。真实模型测试再次确认费用后才会发送独立的 `Hi`，不附带会话。批量时按选中线路逐条请求，不跟随重定向，不自动重试或故障转移。
+- 诊断支持 `openai-completions`、`openai-responses`、`anthropic-messages`、`google-generative-ai`。按线路使用明文 Key、自定义头及协议，不模拟 Pi 全部继承配置、OAuth、第三方插件或流式响应。延迟不是生成速度。最近结果存入独立的 `relay-diagnostics.json`，有效期 15 分钟。
+- 导入支持插件配置、Pi `models.json` 中可转换的明文线路，以及重复的 `"openai": {...},` 片段。只追加，不更改当前选择、全局设置或模型目录；重复项跳过，同名或同 ID 可逐条另存。缺少 URL 时需核实 Pi 地址是否已被覆盖。命令和变量凭据不转换。确认预览后才写入。
+- 文件路径相对 Pi 当前工作目录或使用绝对路径。完整和局部导出可包含明文 Key，不覆盖已有文件。脱敏导出仅留 Provider、名称及站点来源，分享前仍需检查名称，不能用于恢复。
+- 批量操作、停用/删除、导入和恢复等变更前自动备份，在 `relay-profiles.json.backups/` 保留最近 10 份。恢复会替换设置与线路选择，区别于合并导入。并发写使用目录锁、三方合并和原子替换；冲突请重新打开菜单。异常退出后如提示锁超时，确认没有写入进程后再清理残留的 `relay-profiles.json.lock` 空目录。配置损坏无法打开菜单时，先移走损坏文件再从备份恢复。
 
 ## 同一个模型在不同站点叫法不同
 
@@ -154,4 +132,8 @@ Ctrl+Shift+R
 - 更换或泄露后及时吊销旧 Key；
 - 只从你信任的来源安装 extension，因为 Pi extension 具备完整进程权限。
 
-插件不会把 API Key 输出到通知、状态栏或日志中。
+插件不主动记录 Key。新 Key 输入、粘贴、编辑 headers 时内容在终端可见；不要将凭据放在名称、备注或 URL 里。只使用可信的 HTTP(S) 地址，不支持 URL 凭据、查询参数和片段。优先使用 HTTPS。备份和未脱敏导出与主文件同样敏感，Unix 新文件权限为 `0600`，Windows 请检查目录 ACL。
+
+## 开发验证
+
+使用支持 TypeScript 类型剥离的 Node.js（建议 24+），运行 `npm ci`、`npm run check`、`npm test`。测试使用临时目录和回环服务，不需要真实 API Key。Pi 1.11.0 在 macOS 上验证；Windows、Linux 尚未实机验证。

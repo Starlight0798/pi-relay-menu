@@ -1,6 +1,6 @@
 {
   "name": "pi-relay-menu",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A cross-platform Pi extension for switching named API relay profiles.",
   "type": "module",
   "license": "MIT",
@@ -13,8 +13,8 @@
     "extensions": ["./index.ts"]
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test test.mjs",
-    "check": "tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext --skipLibCheck index.ts"
+    "test": "node --experimental-strip-types --test test.mjs tests/*.test.mjs",
+    "check": "tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext --allowImportingTsExtensions --skipLibCheck index.ts"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.11.0",

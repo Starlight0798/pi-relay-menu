@@ -84,7 +84,7 @@ test('menu, switching, request isolation, persistence and removal', async (t) =>
   assert.equal(group.current, 'b');
   assert.equal(group.relays[1].modelMap, undefined);
   assert.equal(group.relays[0].modelMap['gpt-4o'], 'vendor/a');
-  selections = [0];
+  selections = [1]; // B is now pinned above A.
   await command('', ctx);
   assert.equal(send().model, 'vendor/a');
   selections = [0];
@@ -129,7 +129,7 @@ test('advanced menu: inheritance, active edits, reset, isolation and invalid inp
     if (invalid) assert.ok(error); else assert.equal(error, undefined);
   };
   const switchTo = async (site) => {
-    selections = [site]; error = undefined;
+    selections = [registered.baseUrl === (site ? 'https://b.example/v1' : baseUrl) ? 0 : 1]; error = undefined;
     await command('', ctx);
     assert.equal(error, undefined);
   };
@@ -274,7 +274,7 @@ test('real Pi: switching back from a special relay restores the custom provider 
         await relay({ ...pi, registerCommand(name, options) { command = options.handler; } });
         pi.on('session_start', async (_, ctx) => {
           if (ctx.model.compat.maxTokensField !== 'max_completion_tokens' || ctx.model.compat.sendSessionAffinityHeaders !== false) return;
-          await command('', { ...ctx, isIdle: () => true, ui: { ...ctx.ui, select: (_, choices) => choices[1] } });
+          await command('', { ...ctx, isIdle: () => true, ui: { ...ctx.ui, confirm: () => true, select: (_, choices) => choices[1] } });
         });
       }
     `);
