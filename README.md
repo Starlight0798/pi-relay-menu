@@ -6,6 +6,7 @@
 
 - `Ctrl+Shift+R` 打开中转站选择菜单；无需记忆 relay ID。
 - `/relay` 切换，`/relay add` 添加，`/relay edit` 编辑，`/relay remove` 删除。
+- `/relay map` 选择站点和 Pi 模型，单独配置该站使用的模型 ID。
 - URL 和 API Key 明文保存在 `relay-profiles.json`，符合个人本地使用的简单配置需求。
 - 只动态覆盖 provider 的 `baseUrl`、`apiKey` 和可选的 `api`；不提供 `models`，因此保留 Pi 内置模型列表。
 - 只使用 Node.js 标准库和 Pi Extension API；macOS、Windows、Linux 共用同一份代码。
@@ -66,6 +67,18 @@ Ctrl+Shift+R
 /relay openai
 ```
 
+## 同一个模型在不同站点叫法不同
+
+例如 Pi 选 `openai/gpt-4o`，公益站要求 `vendor/gpt-4o`，付费站接受 `gpt-4o`（仅作示例）。
+
+1. 运行 `/relay map`，选择公益站，再选择 `gpt-4o`。
+2. 粘贴该站实际要求的 `vendor/gpt-4o` 并回车。无需填写 Key，也不会访问站点的 `/models`。
+3. 用 `/relay` 切站。Pi 模型仍是 `openai/gpt-4o`，发给公益站的是 `vendor/gpt-4o`，付费站仍用原 ID。
+
+当前站的修改从下次请求起生效；配置其他站不会切站。再次运行 `/relay map` 可修改映射，留空回车并确认可删除，Esc 取消。手动改 JSON 后请 `/reload`。
+
+`modelMap` 的键是 Pi 模型 ID（不额外加 provider 前缀），值是本站要求的完整 ID，大小写精确匹配。旧配置无需迁移。仅改写经过 Pi `before_provider_request` 且顶层 `model` 等于所选 ID 的请求，不处理 URL 路径中的模型名。映射不会转换协议、校验模型可用性或修改能力、价格等元数据，请只映射到同一模型的等价 ID。
+
 ## 配置文件示例
 
 ```json
@@ -80,7 +93,8 @@ Ctrl+Shift+R
           "name": "公益站",
           "baseUrl": "https://free.example.com/v1",
           "apiKey": "sk-example-free",
-          "api": "openai-completions"
+          "api": "openai-completions",
+          "modelMap": { "gpt-4o": "vendor/gpt-4o" }
         },
         {
           "id": "paid-relay",
@@ -97,6 +111,8 @@ Ctrl+Shift+R
 `id` 由插件自动生成，只在配置文件内部使用。日常操作只需要选择 `name`。
 
 ## 安全提醒
+
+使用同名 provider 时，先检查是否已有 `--api-key` 或 `auth.json` 凭据。高优先级凭据可能取代站点 Key 并发往该站，切勿把不可信站点配置为中转站。
 
 这个项目按“简单优先”设计，API Key 会以明文保存在本地 JSON 中。请务必：
 

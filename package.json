@@ -13,6 +13,7 @@
     "extensions": ["./index.ts"]
   },
   "scripts": {
+    "test": "node --experimental-strip-types --test test.mjs",
     "check": "tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext --skipLibCheck index.ts"
   },
   "devDependencies": {

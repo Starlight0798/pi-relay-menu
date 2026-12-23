@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 type Relay = {
   id: string;
@@ -9,6 +9,7 @@ type Relay = {
   baseUrl: string;
   apiKey: string;
   api?: string;
+  modelMap?: Record<string, string>;
 };
 
 type ProviderProfiles = {
@@ -40,21 +41,18 @@ async function loadConfig(): Promise<RelayConfig> {
   try {
     const raw = await readFile(configPath(), "utf8");
     const parsed = JSON.parse(raw) as Partial<RelayConfig>;
-    if (!parsed || typeof parsed !== "object" || !parsed.providers || typeof parsed.providers !== "object") {
+    if (!parsed || !parsed.providers || typeof parsed.providers !== "object" || Array.isArray(parsed.providers)) {
       throw new Error("providers must be an object");
     }
-    return {
-      version: 1,
-      providers: Object.fromEntries(
-        Object.entries(parsed.providers).map(([provider, value]) => [
-          provider,
-          {
-            current: typeof value?.current === "string" ? value.current : undefined,
-            relays: Array.isArray(value?.relays) ? value.relays.filter(isRelay) : [],
-          },
-        ]),
-      ),
-    };
+    for (const [provider, group] of Object.entries(parsed.providers)) {
+      if (!Array.isArray(group?.relays) || !group.relays.every(isRelay)) {
+        throw new Error(`${provider}: 中转站配置或 modelMap 无效，请检查模型 ID 是否为非空字符串`);
+      }
+      if (new Set(group.relays.map((r) => r.id)).size !== group.relays.length) {
+        throw new Error(`${provider}: 中转站 id 重复`);
+      }
+    }
+    return { version: 1, providers: parsed.providers };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyConfig();
     throw new Error(`无法读取 ${configPath()}: ${(error as Error).message}`);
@@ -64,6 +62,10 @@ async function loadConfig(): Promise<RelayConfig> {
 function isRelay(value: unknown): value is Relay {
   if (!value || typeof value !== "object") return false;
   const relay = value as Partial<Relay>;
+  const map = relay.modelMap;
+  if (map !== undefined && (!map || typeof map !== "object" || Array.isArray(map) ||
+    !Object.entries(map).every(([id, target]) => id && id === id.trim() &&
+      typeof target === "string" && target && target === target.trim()))) return false;
   return typeof relay.id === "string" && typeof relay.name === "string" &&
     typeof relay.baseUrl === "string" && typeof relay.apiKey === "string";
 }
@@ -96,7 +98,7 @@ function relayLabel(relay: Relay, current: boolean): string {
   return `${current ? "✓ " : "  "}${relay.name}  (${relay.baseUrl})`;
 }
 
-async function chooseProvider(config: RelayConfig, preferred: string | undefined, ctx: any): Promise<string | undefined> {
+async function chooseProvider(config: RelayConfig, preferred: string | undefined, ctx: ExtensionContext): Promise<string | undefined> {
   const providers = providerChoices(config);
   if (!providers.length) return undefined;
   if (preferred && providers.includes(preferred)) return preferred;
@@ -104,28 +106,33 @@ async function chooseProvider(config: RelayConfig, preferred: string | undefined
   return (await ctx.ui.select("选择要切换的 Provider", providers)) ?? undefined;
 }
 
-async function applyRelay(pi: ExtensionAPI, ctx: any, provider: string, relay: Relay): Promise<boolean> {
-  const providerConfig: Record<string, string> = {
-    baseUrl: relay.baseUrl,
-    apiKey: relay.apiKey,
-  };
-  if (relay.api) providerConfig.api = relay.api;
+// A different Pi process can change the file without switching this session's endpoint.
+type Runtime = { pi: ExtensionAPI; active: Map<string, Relay> };
 
-  // Do not provide models here: Pi keeps the built-in catalog for this provider.
-  pi.registerProvider(provider, providerConfig as any);
+function registerRelay({ pi, active }: Runtime, provider: string, relay: Relay) {
+  // Omit models so Pi keeps the provider's original catalog and capabilities.
+  pi.registerProvider(provider, {
+    baseUrl: relay.baseUrl, apiKey: relay.apiKey, ...(relay.api ? { api: relay.api } : {}),
+  });
+  active.set(provider, relay);
+}
+
+async function applyRelay(runtime: Runtime, ctx: ExtensionContext, provider: string, relay: Relay) {
+  registerRelay(runtime, provider, relay);
 
   const currentModel = ctx.model;
   if (currentModel?.provider === provider) {
     const refreshed = ctx.modelRegistry.find(provider, currentModel.id);
-    if (refreshed) await pi.setModel(refreshed);
+    if (!refreshed || !(await runtime.pi.setModel(refreshed))) {
+      throw new Error(`无法刷新 ${provider}/${currentModel.id}，请重新加载 Pi`);
+    }
   }
 
   ctx.ui.setStatus(STATUS_KEY, `${provider}: ${relay.name}`);
   ctx.ui.notify(`已切换到 ${relay.name}`, "info");
-  return true;
 }
 
-async function switchRelay(pi: ExtensionAPI, ctx: any, providerHint?: string): Promise<void> {
+async function switchRelay(runtime: Runtime, ctx: ExtensionContext, providerHint?: string): Promise<void> {
   const config = await loadConfig();
   const provider = await chooseProvider(config, providerHint || ctx.model?.provider, ctx);
   if (!provider) {
@@ -137,7 +144,7 @@ async function switchRelay(pi: ExtensionAPI, ctx: any, providerHint?: string): P
     ctx.ui.notify(`Provider ${provider} 没有中转站配置`, "warning");
     return;
   }
-  const current = profiles.current;
+  const current = runtime.active.get(provider)?.id;
   const selected = await ctx.ui.select(
     `切换 ${provider} 中转站`,
     profiles.relays.map((relay) => relayLabel(relay, relay.id === current)),
@@ -149,10 +156,10 @@ async function switchRelay(pi: ExtensionAPI, ctx: any, providerHint?: string): P
 
   profiles.current = relay.id;
   await saveConfig(config);
-  await applyRelay(pi, ctx, provider, relay);
+  await applyRelay(runtime, ctx, provider, relay);
 }
 
-async function addRelay(pi: ExtensionAPI, ctx: any): Promise<void> {
+async function addRelay(runtime: Runtime, ctx: ExtensionContext): Promise<void> {
   const config = await loadConfig();
   const provider = (await ctx.ui.input("Provider 名称（例如 openai）", ctx.model?.provider || "openai"))?.trim();
   if (!provider) return;
@@ -172,16 +179,15 @@ async function addRelay(pi: ExtensionAPI, ctx: any): Promise<void> {
   const group = config.providers[provider] ?? { relays: [] };
   const relay: Relay = { id: makeId(name, baseUrl, group.relays), name, baseUrl, apiKey, ...(api ? { api } : {}) };
   group.relays.push(relay);
-  group.current ??= relay.id;
+  const useNow = await ctx.ui.confirm("立即使用？", name);
+  if (useNow) group.current = relay.id;
   config.providers[provider] = group;
   await saveConfig(config);
   ctx.ui.notify(`已保存 ${name} 到 ${configPath()}`, "info");
-  if (await ctx.ui.confirm("立即使用？", name)) {
-    await applyRelay(pi, ctx, provider, relay);
-  }
+  if (useNow) await applyRelay(runtime, ctx, provider, relay);
 }
 
-async function removeRelay(pi: ExtensionAPI, ctx: any): Promise<void> {
+async function removeRelay(runtime: Runtime, ctx: ExtensionContext): Promise<void> {
   const config = await loadConfig();
   const provider = await chooseProvider(config, ctx.model?.provider, ctx);
   if (!provider) return;
@@ -189,15 +195,23 @@ async function removeRelay(pi: ExtensionAPI, ctx: any): Promise<void> {
   const selected = await ctx.ui.select("选择要删除的中转站", group.relays.map((relay) => relay.name));
   if (!selected) return;
   const relay = group.relays.find((item) => item.name === selected);
-  if (!relay || !(await ctx.ui.confirm("确认删除？", `${relay.name}\n${relay.baseUrl}`))) return;
+  if (!relay) return;
+  const isActive = runtime.active.get(provider)?.id === relay.id;
+  const note = isActive ? `\n将取消本站覆盖，恢复 ${provider} 原有配置。` : "";
+  if (!(await ctx.ui.confirm("确认删除？", `${relay.name}\n${relay.baseUrl}${note}`))) return;
   group.relays = group.relays.filter((item) => item.id !== relay.id);
-  if (group.current === relay.id) group.current = group.relays[0]?.id;
+  if (group.current === relay.id) delete group.current;
   if (!group.relays.length) delete config.providers[provider];
   await saveConfig(config);
+  if (isActive) {
+    runtime.pi.unregisterProvider(provider);
+    runtime.active.delete(provider);
+    ctx.ui.setStatus(STATUS_KEY, undefined);
+  }
   ctx.ui.notify(`已删除 ${relay.name}`, "info");
 }
 
-async function editRelay(pi: ExtensionAPI, ctx: any): Promise<void> {
+async function editRelay(runtime: Runtime, ctx: ExtensionContext): Promise<void> {
   const config = await loadConfig();
   const provider = await chooseProvider(config, ctx.model?.provider, ctx);
   if (!provider) return;
@@ -214,10 +228,57 @@ async function editRelay(pi: ExtensionAPI, ctx: any): Promise<void> {
   if (!api) delete relay.api;
   await saveConfig(config);
   ctx.ui.notify(`已更新 ${name}`, "info");
-  if (group.current === relay.id) await applyRelay(pi, ctx, provider, relay);
+  if (runtime.active.get(provider)?.id === relay.id) await applyRelay(runtime, ctx, provider, relay);
+}
+
+async function mapModel({ active }: Runtime, ctx: ExtensionContext) {
+  const config = await loadConfig();
+  const choices = Object.entries(config.providers).flatMap(([provider, group]) =>
+    group.relays.map((relay) => ({ provider, relay, label: `${provider} / ${relayLabel(relay, active.get(provider)?.id === relay.id)}` })),
+  );
+  if (!choices.length) return ctx.ui.notify("请先运行 /relay add 添加中转站", "warning");
+  const labels = choices.map(({ label }, i) => `${i + 1}. ${label}`);
+  const selected = await ctx.ui.select("配置模型映射：选择中转站", labels);
+  if (!selected) return;
+  const { provider, relay } = choices[labels.indexOf(selected)];
+  const map = new Map(Object.entries(relay.modelMap ?? {}));
+  const ids = new Set(map.keys()); // Include stale mappings so they can still be removed.
+  if (ctx.model?.provider === provider) ids.add(ctx.model.id);
+  for (const model of ctx.modelRegistry.getAll()) {
+    if (model.provider === provider) ids.add(model.id);
+  }
+  if (!ids.size) return ctx.ui.notify(`${provider} 没有可选模型`, "warning");
+  const models = Array.from(ids, (id) => map.has(id) ? `${id} → ${map.get(id)}` : id);
+  const choice = await ctx.ui.select(`${relay.name}：选择 Pi 模型`, models);
+  if (!choice) return;
+  const id = [...ids][models.indexOf(choice)];
+  const target = (await ctx.ui.input(`${relay.name} / ${id}：站点模型 ID${map.has(id) ? "（留空删除映射）" : ""}`, map.get(id)))?.trim();
+  if (target === undefined) return;
+  if (!target || target === id) {
+    if (!map.has(id) || !(await ctx.ui.confirm("删除映射？", `恢复发送 ${id}`))) return;
+    map.delete(id);
+  } else {
+    map.set(id, target);
+  }
+  if (map.size) relay.modelMap = Object.fromEntries(map);
+  else delete relay.modelMap;
+  await saveConfig(config);
+  const current = active.get(provider);
+  if (current?.id === relay.id && current.baseUrl === relay.baseUrl) current.modelMap = relay.modelMap;
+  ctx.ui.notify(`${relay.name}：${id} → ${map.get(id) ?? id}`, "info");
 }
 
 export default async function (pi: ExtensionAPI) {
+  const runtime: Runtime = { pi, active: new Map() };
+  pi.on("before_provider_request", ({ payload }, { model }) => {
+    if (!model || !payload || typeof payload !== "object" || !("model" in payload)) return;
+    const relay = runtime.active.get(model.provider);
+    // Never overwrite another extension's rewrite or apply rules to another endpoint.
+    if (!relay?.modelMap || model.baseUrl !== relay.baseUrl || payload.model !== model.id) return;
+    if (Object.hasOwn(relay.modelMap, model.id)) {
+      return { ...payload, model: relay.modelMap[model.id] };
+    }
+  });
   // Restore configured relays before Pi chooses the startup model.
   // The profile file is optional; an absent file leaves Pi unchanged.
   let startupError: string | undefined;
@@ -225,11 +286,7 @@ export default async function (pi: ExtensionAPI) {
     const config = await loadConfig();
     for (const [provider, group] of Object.entries(config.providers)) {
       const relay = group.relays.find((item) => item.id === group.current);
-      if (relay) {
-        const providerConfig: Record<string, string> = { baseUrl: relay.baseUrl, apiKey: relay.apiKey };
-        if (relay.api) providerConfig.api = relay.api;
-        pi.registerProvider(provider, providerConfig as any);
-      }
+      if (relay) registerRelay(runtime, provider, relay);
     }
   } catch (error) {
     startupError = (error as Error).message;
@@ -242,14 +299,16 @@ export default async function (pi: ExtensionAPI) {
   }
 
   pi.registerCommand("relay", {
-    description: "管理和切换 Pi 中转站",
+    description: "切换中转站；map 配置模型映射，add/edit/remove 管理站点",
     handler: async (args, ctx) => {
       try {
+        if (!ctx.isIdle()) return ctx.ui.notify("请等当前请求结束后再操作中转站", "warning");
         const action = args.trim().toLowerCase();
-        if (action === "add") return await addRelay(pi, ctx);
-        if (action === "remove") return await removeRelay(pi, ctx);
-        if (action === "edit") return await editRelay(pi, ctx);
-        await switchRelay(pi, ctx, action || undefined);
+        if (action === "map") return await mapModel(runtime, ctx);
+        if (action === "add") return await addRelay(runtime, ctx);
+        if (action === "remove") return await removeRelay(runtime, ctx);
+        if (action === "edit") return await editRelay(runtime, ctx);
+        await switchRelay(runtime, ctx, action || undefined);
       } catch (error) {
         ctx.ui.notify(`中转站操作失败：${(error as Error).message}`, "error");
       }
@@ -260,7 +319,8 @@ export default async function (pi: ExtensionAPI) {
     description: "打开中转站切换菜单",
     handler: async (ctx) => {
       try {
-        await switchRelay(pi, ctx);
+        if (!ctx.isIdle()) return ctx.ui.notify("请等当前请求结束后再切换中转站", "warning");
+        await switchRelay(runtime, ctx);
       } catch (error) {
         ctx.ui.notify(`中转站切换失败：${(error as Error).message}`, "error");
       }
