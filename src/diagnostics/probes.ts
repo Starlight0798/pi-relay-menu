@@ -45,11 +45,11 @@ export type Plan = { mode: Mode; origin: string; api?: string; model?: string; r
 function headersFor(relay: Relay, auth: Record<string, string>) {
   const headers: Record<string, string> = { ...auth, "content-type": "application/json" };
   // Never resolve environment variables, shell commands or Pi session credentials.
-  if (!relay.apiKey.trim() || /^[!$]/.test(relay.apiKey.trimStart())) return;
+  if (!relay.apiKey.trim() || /^!|\$/.test(relay.apiKey.trimStart())) return;
   try {
     for (const [name, value] of Object.entries(relay.headers ?? {})) {
       const key = name.toLowerCase();
-      if (/^(host|connection|upgrade|transfer-encoding|content-length|expect|te|trailer|proxy-.*|authorization|x-api-key|x-goog-api-key|__proto__)$/.test(key) || /^[!$]/.test(value.trimStart())) return;
+      if (/^(host|connection|upgrade|transfer-encoding|content-length|expect|te|trailer|proxy-.*|authorization|x-api-key|x-goog-api-key|__proto__)$/.test(key) || /^!|\$/.test(value.trimStart())) return;
       headers[key] = value;
     }
     for (const [name, value] of Object.entries(headers)) {

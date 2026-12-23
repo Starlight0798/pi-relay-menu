@@ -34,13 +34,13 @@ async function editProvider({ctx:{ui},config,commit}: Menu, provider:string) {
   if (!choice) return;
   const defaults = choice === fields[0];
   const field = defaults ? 'defaults' : 'models';
-  const initial = defaults ? structuredClone(group.defaults ?? {}) : group.models ?? [];
+  const initial = defaults ? structuredClone(group.defaults ?? {}) : structuredClone(group.models ?? []);
   // A leading ! is invalid for stored headers. Keep the same marker throughout this edit.
   const keep = t.keepHeader;
-  if (!Array.isArray(initial) && initial.headers) {
-    for (const key of Object.keys(initial.headers)) initial.headers[key] = keep;
+  for (const entry of Array.isArray(initial) ? initial : [initial]) {
+    if (entry.headers) for (const key of Object.keys(entry.headers)) entry.headers[key] = keep;
   }
-  const help = defaults ? fmt(t.defaultsHelp, keep) : t.modelsHelp;
+  const help = fmt(defaults ? t.defaultsHelp : t.modelsHelp, keep);
   const text = await ui.editor(fmt(t.providerEditor, provider, field, help), JSON.stringify(initial, null, 2));
   if (text === undefined) return;
   let value: unknown;
@@ -51,13 +51,24 @@ async function editProvider({ctx:{ui},config,commit}: Menu, provider:string) {
   }
   if (defaults) editDefaults(group, value, keep);
   else if (!Array.isArray(value)) throw new Error(t.invalidModels);
-  else if (value.length) group.models = value;
-  else delete group.models;
+  else if (value.length) {
+    for (const model of value) {
+      if (!isObject(model) || !isObject(model.headers)) continue;
+      const original = group.models?.find(m => m.id === model.id && (m.type ?? 'chat') === (model.type ?? 'chat'))?.headers;
+      for (const [key, header] of Object.entries(model.headers)) {
+        if (header === keep && original && Object.hasOwn(original, key)) model.headers[key] = original[key];
+      }
+    }
+    group.models = value;
+  } else {
+    delete group.models;
+    if (group.modelMode === 'replace') delete group.modelMode;
+  }
 
   const next = validateConfig({...config, providers: {...config.providers, [provider]: group}});
   const warning = defaults
     ? group.defaults?.headers ? t.headersWarning : t.defaultsWarning
-    : group.models ? fmt(t.modelsWarning, group.models.length) : t.restoreModels;
+    : group.models ? fmt(t.modelsWarning, group.models.length, next.providers[provider].modelMode ?? 'replace') : t.restoreModels;
   if (!await ui.confirm(fmt(group[field] ? t.saveField : t.clearField, provider, field), warning)) return;
   await commit(next, 'edit');
   ui.notify(fmt(group[field] ? t.savedField : t.clearedField, provider, field), 'info');

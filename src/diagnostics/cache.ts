@@ -22,6 +22,8 @@ function fingerprint({ provider, relay }: Target, config: RelayConfig) {
   const { id, baseUrl, apiKey, api, headers, modelMap, compat } = relay;
   return createHash("sha256").update(JSON.stringify([
     provider, id, baseUrl, apiKey, api, headers, modelMap, compat, config.settings?.timeoutMs, config.providers[provider]?.models,
+    ...((relay.authHeader !== undefined || config.providers[provider]?.modelMode || config.providers[provider]?.modelOverrides)
+      ? [relay.authHeader, config.providers[provider]?.modelMode, config.providers[provider]?.modelOverrides] : []),
   ])).digest("hex");
 }
 

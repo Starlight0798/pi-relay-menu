@@ -2,7 +2,9 @@
 
 English | [简体中文](https://github.com/Starlight0798/pi-relay-menu/blob/main/README.zh-CN.md)
 
-Type **`/relay`** in [Pi](https://pi.dev/) to switch API endpoints without changing provider names or losing Pi’s built-in model lists. Manage relays, test connectivity, and switch back with `/relay last`. No local proxy or background service is needed.
+Type **`/relay`** in [Pi](https://pi.dev/) to switch API endpoints under the same provider name. Keep Pi’s models, add your own, or use only your own catalog. No proxy or background service is needed.
+
+**v0.6.0:** Already have `models.json`? [Migrate and activate compatible providers](#migrate-from-pi-modelsjson) with one confirmation. To use Pi without the extension, [export a native configuration](#return-to-native-pi).
 
 ![Pi relay menu with three example endpoints and the backup relay highlighted](https://raw.githubusercontent.com/Starlight0798/pi-relay-menu/main/assets/preview.png)
 
@@ -20,7 +22,7 @@ Run `/reload` in an open Pi session, then `/relay language` → **English** to s
 
 The default configuration file is `~/.pi/agent/relay-profiles.json` on macOS and Linux, or `%USERPROFILE%\.pi\agent\relay-profiles.json` on Windows. Set `PI_CODING_AGENT_DIR` to use a different Pi configuration directory. Existing v1 files need no migration. The extension does not modify `models.json` or `auth.json`.
 
-## Choose your language (v0.4.0)
+## Choose your language
 
 The interface defaults to **Simplified Chinese**, regardless of your system language. To switch to English for the first time:
 
@@ -33,13 +35,34 @@ Your choice is saved in the same `relay-profiles.json` file. The optional `setti
 
 ## Quick start
 
-With no relays configured, `/relay` opens a welcome screen. Add your first relay, import from Pi’s `models.json` or an existing profiles file, read quick help, or change languages. Imports require preview and confirmation and never switch relays. Once a relay exists, `/relay` opens the list directly.
+With no relays configured, `/relay` opens the welcome screen. If Pi’s `models.json` exists, it offers **Migrate and activate** first. The separate import options only add entries; they don’t switch relays. You can also add a relay manually, read quick help or change languages.
 
-1. Open **`/relay` → Add relay**. Enter an existing Pi provider such as `openai`, a relay name, the base URL, and a plain-text API key. You can also specify the API protocol. Choose whether to switch to the new relay immediately. For a brand-new provider, save without switching, then [configure its models](#manage-a-provider-in-one-file) first.
-2. Run **`/relay`** and select a relay to switch to it. The current session’s active relay appears first, followed by favorites. By default, the rest are sorted by most recent use. Fuzzy search matches names, domains, and notes. Disabled relays appear only in management menus.
+1. Open **`/relay` → Add relay**. Enter an existing Pi provider such as `openai`, a relay name, the base URL, and an API key (a literal, or `$NAME` to upgrade to v2 on save). You can also specify the API protocol. Choose whether to switch to the new relay immediately. For a brand-new provider, save without switching, then [configure its models](#manage-a-provider-in-one-file) first.
+2. Run **`/relay`** and select a relay to switch to it. The current session’s active relay appears first, followed by favorites. By default, the rest are sorted by most recent use. Fuzzy search matches names, domains, and notes. The switcher hides disabled relays.
 3. When you change models with **`/model`**, the status bar follows the selected provider. It shows the active relay and any configured model alias, or nothing if no override applies. You can turn this display off in settings.
 
-### Terminal menu
+## Migrate from Pi `models.json`
+
+1. Back up `models.json` separately. **`/relay migrate`** reads the complete native file from Pi’s configuration directory. It checks each catalog against an independent Pi registry **that neither loads the source file nor fetches models**. This does not verify credentials or contact the site.
+2. Review the providers, origins, model and override counts, skipped entries and any HTTP warning. **One confirmation** backs up the previous Relay configuration, saves v2 and activates one current relay per accepted provider in this session. Cancel or no eligible providers: no migration. Neither `models.json` nor `auth.json` is edited.
+3. Check `/relay inspect`, `/relay check` and `/model`. **Verify independently:** the live registry can still contain native settings. With Pi closed, temporarily remove **only migrated provider entries** from the live `models.json` after making a backup (move the file aside only if everything migrated). Keep skipped entries. Restart Pi with Relay enabled, check endpoints, models and overrides again, and try the features you use on trusted sites. Real requests may cost money. Restore the original file and restart if anything is missing.
+
+Migration uses `merge`, keeps credentials, headers and `authHeader` on the relay, and carries over supported model definitions, overrides and API/compatibility settings. It skips **whole providers** and reports why. Matching profiles are skipped on repeat runs; conflicting local providers are never overwritten or combined. Other reasons include duplicate fields, unsupported settings, OAuth or `!command`, missing keys or invalid URLs, differing per-model URLs, conflicting provider and model headers, missing models or unresolved protocols, higher-priority credentials and competing registrations.
+
+The preview omits URL paths, keys and header values. Check the actual destination in the source file before confirming, especially for HTTP, which exposes credentials and traffic in transit. If applying or saving fails, Relay attempts rollback. Check current registrations and backups before retrying; don’t remove native entries on failure.
+
+**Undo:** Put the original `models.json` back first. Switch away from models that will disappear. `/relay undo` offers the newest retained `*-migration.json` snapshot. Confirming restores the **entire** pre-migration Relay configuration, including selections and preferences, replacing later changes. Relay backs up the current state before restoring changes. Use `/relay backup` for a specific retained snapshot. Neither command restores native files.
+
+## Return to native Pi
+
+1. Run **`/relay export`**. Choose all saved current relays (providers without one are skipped), or select at most one relay per provider. Deselect a choice before replacing it. **A manually selected disabled relay becomes enabled if you install the file.**
+2. Enter a separate new path, e.g. `models.export.json` in a private working directory. Review the counts and warnings. Confirming first backs up all Relay profiles locally (`*-export.json`). The file can contain **plain-text secrets**. Export refuses existing files and the agent directory’s `models.json`, `auth.json`, `settings.json`, `relay-profiles.json` and `relay-diagnostics.json` paths, even if those files don’t exist. It neither installs the file nor switches relays.
+3. Back up `models.json` and `relay-profiles.json`. Review the exported `providers` and manually merge them into Pi’s `models.json`, preserving unrelated entries and resolving duplicate names. If there was no native file, install the reviewed copy as `models.json`. Check URLs, credentials, headers and environment variables before use.
+4. Disable Relay or remove it using your installation source (`pi remove npm:pi-relay-menu` or `pi remove https://github.com/Starlight0798/pi-relay-menu`). Restart Pi **without Relay** and verify models and requests. Keep backups until this works. To revert, restore the previous native file (or remove the newly installed copy), restore profiles if needed, re-enable or reinstall Relay and restart.
+
+**Not a backup:** Native export writes static provider settings, active model definitions and typed overrides, not a resolved catalog. It omits switching, history, favorites, notes, preferences, `modelMap`, `rank`, `label` and dormant `inherit` definitions. Pi merges by type and ID, so `replace` cannot hide built-ins. Provider `api` won’t change inherited protocols. Inherited models, missing APIs and override targets depend on the destination Pi catalog. Check aliases and protocols manually.
+
+## Terminal menu
 
 The home screen lists enabled relays for the current provider (for example, `openai`). When history is available, press **Tab** and **Enter** on **Switch back**, or run **`/relay last`**. After switching from A to B, successive calls select A, then B. History is independent per provider and survives restarts. It is not inferred from old sort order. Removing or disabling either relay clears the pair. If another session changes the selection or destination settings, choose a relay manually.
 
@@ -49,7 +72,7 @@ Other actions:
 - **Add relay** — The provider you’re browsing is filled in for you. You can enter a new provider name instead.
 - **Manage relays & settings** — Edit individual relays, make bulk changes by site, run diagnostics, check configuration, configure provider defaults and models, import or export data, manage backups, and customize the menus, language, and status bar. You can manage all providers here, not just the one on the home screen.
 
-#### Keyboard controls
+### Keyboard controls
 
 - **Enter** switches to the highlighted relay and returns to the conversation. To manage it instead, press **→** with the filter empty.
 - **Tab** jumps between relays and tools on the home screen. Use **↑/↓** to move, **PgUp/PgDn** to change pages, and **Home/End** to jump to the first or last item. Long URLs expand automatically. If the details don’t fit, follow the prompt to page through them with **Tab**.
@@ -66,7 +89,12 @@ Other actions:
 | Manage a relay | `/relay manage` | Mark favorites, add notes, duplicate, enable, disable, edit, or delete. Numbers distinguish entries with the same name. |
 | Add, edit, or remove | `/relay add`, `/relay edit`, `/relay remove` | Edit one field at a time. The old key is never displayed. Leave the key blank to keep it, or press Esc to cancel. |
 | Map models or configure the protocol | `/relay map`, `/relay advanced` | Set [model aliases](#map-model-ids-by-site) or [site-specific overrides](#configure-headers-and-compatibility-by-site). |
-| Configure a provider | `/relay provider` | Edit shared defaults and custom chat models for a provider. |
+| Configure a provider | `/relay provider` | Edit shared defaults or the whole custom model array. |
+| Manage models | `/relay models` | Choose a catalog mode, manage definitions, edit or reset typed overrides. |
+| Inspect effective configuration | `/relay inspect` | Preview a relay and model, field sources and mapping without switching. URLs, keys and header values are hidden. |
+| Migrate from Pi | `/relay migrate` | Preview and activate compatible native providers. |
+| Undo migration | `/relay undo` | Restore the latest retained pre-migration Relay snapshot. |
+| Export to Pi | `/relay export` | Write a separate native `models.json`-format file. |
 | Browse other providers | `/relay overview` | List all providers, including the current one. |
 | Manage sites in bulk | `/relay sites` | Select relays across providers to switch, update keys or URLs, edit notes, manage favorites, enable, disable, delete, or run diagnostics. |
 | Test relays | `/relay test` | Test one, several, or all enabled relays. No request is sent by default. |
@@ -80,7 +108,7 @@ Other actions:
 
 Switches and edits affect the current session and the configuration on disk. Other open sessions keep their selections until you switch relays there or run `/reload`.
 
-## Diagnostics and data migration
+## Diagnostics and profile transfer
 
 ### Check configuration
 
@@ -98,10 +126,10 @@ Diagnostics support `openai-completions`, `openai-responses`, `anthropic-message
 
 ### Import and export
 
-Imports only add entries. They never change your current selections or global settings. Review and confirm the preview before anything is written.
+Unlike `/relay migrate`, **`/relay transfer`** imports from a file or pasted text without switching relays or importing global settings. Review the preview before confirming. Imports require literal credentials and headers; don’t use them to move environment references.
 
-- **Native configurations:** New providers bring their shared settings and custom models with them. If an existing provider’s `defaults` or `models` differ from the import, the entire provider group is skipped. Duplicates are skipped. You can save entries with conflicting names or IDs separately, one at a time.
-- **Pi `models.json` and repeated `"openai": {...},` snippets:** Only convertible relays with plain-text keys are imported, not model definitions. If a URL is missing, check whether Pi’s URL has already been overridden. Credentials supplied by commands or variables are not converted.
+- **Relay profiles:** New providers include their shared configuration. Different shared fields (including modes, models or overrides) skip the entire existing group. Duplicates are skipped; conflicting relay names or IDs can be saved separately.
+- **Pi `models.json` or repeated `"openai": {...},` snippets:** Only convertible relay settings are imported, not models, override maps or `authHeader`. Check any suggested missing URL for existing overrides.
 - **File paths:** Use absolute paths or paths relative to Pi’s current working directory. Full and partial exports can contain plain-text keys. Exports never overwrite existing files. Redacted exports retain only the provider, relay name, and site origin. Check names before sharing. Redacted exports cannot be used for recovery.
 
 ### Backups and recovery
@@ -112,51 +140,65 @@ Concurrent writes use a directory lock, a three-way merge, and atomic file repla
 
 ## Manage a provider in one file
 
-**For a provider with built-in models**, run `/relay provider`, select the provider, and edit its defaults. For example, enter `{"headers":{"User-Agent":"my-client/1.0"},"compat":{"sendSessionAffinityHeaders":true}}`. Leave `models` unset so new built-in models continue to appear as Pi adds them. You can also keep using Pi’s `models.json`.
+For built-in models, leave `models` unset. For a new provider, `/relay add` → save without switching, set `defaults.api` for chat in `/relay provider`, then add models in `/relay models`. Select the relay via `/relay overview`, then a chat model via `/model`. Only a provider with a current relay is registered. Removing its last relay keeps shared definitions. Switch away from a model before removing it.
 
-**For a new provider:**
+### Catalog modes
 
-1. Run `/relay add`, enter a new provider name, and save the relay without switching.
-2. Run `/relay provider` and set the default API protocol. Then open the custom chat model editor and paste a JSON array of models.
-3. Go to **`/relay` → Browse other providers** and select a relay. Then choose a model with `/model`.
+`modelMode` applies to all relays for the provider. Without an explicit mode, no `models` means `inherit`; a nonempty `models` array means **`replace` in v1** (also when `version` is omitted) but **`merge` in v2**. A new empty configuration starts at v1. Saving via `/relay models` or migrating upgrades to v2 and makes legacy replacements explicit. If upgrading by hand, set `modelMode: "replace"` where needed before changing `version`.
 
-The extension registers only providers with a selected relay. Deleting the last relay does not delete the provider’s shared definitions.
+| Mode | Result |
+|---|---|
+| `inherit` | Use Pi’s catalog. Saved custom definitions stay inactive; overrides can still apply. Adding a model via `/relay models` switches this mode to `merge`. |
+| `merge` | Keep Pi’s other models. A definition with the same **type and ID** replaces the whole definition, not just the fields you supply. |
+| `replace` | Use only your nonempty `models` list across all three types. Include every model you need. |
 
-**Precedence**, from highest to lowest: relay overrides, custom model settings, provider `defaults`, then Pi’s base values. Shared headers merge by name, ignoring case. Never put site-specific credentials in shared headers. When editing defaults, keep the `!保留原值` placeholder to preserve the existing value of a header with the same name. Enter `{}` to clear defaults or `[]` to clear the custom model list.
+Use `/relay models` to edit one definition or patch at a time. A patch changes only specified fields; it cannot create a model or change its ID, type or API. Missing targets have no effect. Reset a patch separately from deleting a definition. `/relay provider` edits the entire array or defaults object instead. In JSON, omit `models` rather than storing `[]`.
 
-**Setting `models` replaces the provider’s entire model list. It does not append to it.** Before removing a custom model that’s in use, switch to another provider.
+### Advanced v2 example
 
-Here’s a complete configuration. In the menu editors, paste only the `defaults` object or the `models` array itself.
+This complete `relay-profiles.json` illustrates a hypothetical endpoint supporting three protocols. Substitute real IDs and a trusted URL, and set `RELAY_KEY` in Pi’s environment.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "providers": {
-    "my-chat": {
-      "defaults": {
-        "api": "openai-completions",
-        "headers": { "User-Agent": "my-client/1.0" },
-        "compat": { "supportsStore": false, "maxTokensField": "max_tokens" }
-      },
+    "my-gateway": {
+      "modelMode": "merge",
+      "defaults": { "api": "openai-completions", "compat": { "supportsStore": false } },
       "models": [
-        { "id": "flash", "name": "Flash", "reasoning": true, "input": ["text", "image"],
-          "contextWindow": 128000, "maxTokens": 16384 }
+        { "id": "flash", "reasoning": true, "input": ["text", "image"],
+          "contextWindow": 128000, "maxTokens": 16384,
+          "thinkingLevelMap": { "high": "high" }, "headers": { "X-Client": "pi" } },
+        { "type": "image", "id": "paint", "api": "openrouter-images", "output": ["image"] },
+        { "type": "classifier", "id": "judge", "api": "openai-decisions", "contextWindow": 4096 }
       ],
+      "modelOverrides": { "flash": { "maxTokens": 8192, "cost": { "output": 2 } } },
+      "imageModelOverrides": { "paint": { "input": ["text", "image"] } },
+      "classifierModelOverrides": { "judge": { "contextWindow": 8192 } },
       "current": "primary",
       "relays": [
         { "id": "primary", "name": "Primary", "baseUrl": "https://relay.example.com/v1",
-          "apiKey": "example-key", "modelMap": { "flash": "vendor/flash" } }
+          "apiKey": "$RELAY_KEY", "modelMap": { "flash": "vendor/flash" } }
       ]
     }
   }
 }
 ```
 
-Each custom chat model needs a unique `id` and a protocol set via `api` or `defaults.api`. By default, the name is the ID, input is text only, reasoning is off, the context window is 128,000 tokens, maximum output is 16,384 tokens, and estimated cost is zero. You can also set `thinkingLevelMap`, `compat`, and `cost` (`input`, `output`, `cacheRead`, `cacheWrite`). Model entries cannot specify their own URLs, API keys, or headers.
+For finer control, select a model in `/relay models` and enter just the patch object. For example:
 
-**Migrating from `models.json`:** Existing configurations still work. If you want to stop using `models.json`, back up both files, migrate shared settings, custom models, and relays one by one, then move `models.json` aside and restart Pi to verify the result. Keep `models.json` if you rely on unsupported fields such as `modelOverrides` or image generation models.
+| Target | Override example |
+|---|---|
+| `modelOverrides.flash` | `{"promptCache":{"short":30},"samplingParams":{"top_p":0.9},"samplingParamsByThinkingLevel":{"high":{"temperature":0.4}}}` |
+| `imageModelOverrides.paint` | `{"inputLimits":{"images":{"maxPerRequest":3,"resize":{"maxWidth":1024}}}}` |
+| `classifierModelOverrides.judge` | `{"input":["text","image"],"compat":{"imageInput":"assets","sendImageOptInHeader":true}}` |
 
-**Moving to another computer:** Install the extension, then copy the entire `relay-profiles.json` file to preserve selections and settings. A merge import is not a substitute for copying the file.
+These are alternatives, not additions to the saved patch. Keep any existing fields you still need. Check support in the selected adapter and service.
+
+- **Chat** (default type) requires text input; adding `image` as input does not enable generation. Defaults: name = ID, text input, reasoning off, 128,000 context, 16,384 maximum output and zero estimated cost. A full `cost` needs `input`, `output`, `cacheRead` and `cacheWrite`; a patch may supply individual rates.
+- **Image** output must include `image` (the default). Image definitions do not take `compat`. **Classifier** definitions require a positive `contextWindow`; only `imageInput` and `sendImageOptInHeader` are supported for classifier `compat`.
+- Use explicit model APIs when possible. `replace` requires an API per definition (chat may use `defaults.api`). `merge` can infer from matching models or available chat protocols, but registration can fail if none applies. Models share the relay URL and key. Virtual models (`pi-virtual`) aren’t part of the composed catalog. Definitions don’t install protocol adapters, add Pi tools or guarantee endpoint support. Test image and classifier features through their actual consumers, not `/model` or a chat probe.
+- **Moving computers:** Copy the complete, trusted `relay-profiles.json` securely to retain settings and selections. Recreate referenced environment variables separately.
 
 ## Map model IDs by site
 
@@ -197,12 +239,10 @@ For example, if an OpenAI Chat Completions endpoint requires DeepSeek formatting
 ```
 
 - **When changes apply:** Confirmed changes to the active site take effect on the next request. Editing another site doesn’t switch to it. Each switch starts from the original provider configuration, not the previous site’s overrides. Run `/reload` after manual file edits.
-- **Inheritance:** Fields you set override the corresponding provider defaults. Omitted fields inherit their values. `chatTemplateKwargs`, `chatTemplateArgs`, `openRouterRouting`, and `vercelGatewayRouting` merge one level deeper by subkey. Pi’s explicit per-model `modelOverrides` still take precedence. Use the same capitalization for header names as in the shared configuration.
-- **Model scope:** Without a custom model list, sites that set or inherit `compat` or `api` use a copy of the models available at session start or when you switch relays. These settings affect all regular chat models for that provider, not image, classification, or virtual models. Run `/reload` after adding models dynamically. Avoid having multiple extensions register the same provider name.
-- **Protocol:** Leave `api` blank to keep each model’s original protocol. Setting it overrides the chat protocol. Older versions may have ignored `api` when it was the only field set, so check it after upgrading. Only `compat` fields supported by the chosen protocol take effect. They do not convert protocols or infer model capabilities.
-- **Headers:** Site-specific headers do not support `!command` values. Pi still resolves `$VARIABLE` references. Never put private headers meant for one site in shared provider settings. Headers are stored in plain text, just like API keys.
+- **Precedence:** Relay headers and supported `compat` fields win over typed overrides, then custom model values, provider defaults and Pi’s base values. Headers merge case-insensitively. `chatTemplateKwargs`, `chatTemplateArgs`, `openRouterRouting` and `vercelGatewayRouting` merge one level deeper. Use `/relay inspect` to review sources; it is a preview, not a network trace.
+- **Protocol:** A relay `api` overrides chat protocols, not image or classifier APIs. Leave it unset to use the custom model API, provider default or inherited chat protocol. Only fields supported by the protocol take effect. Avoid registering the same provider from multiple extensions.
 
-## Example configuration
+## Simple v1 example
 
 This `relay-profiles.json` selects English and uses the paid relay by default for `openai`:
 
@@ -240,9 +280,11 @@ The extension generates relay IDs automatically and uses them only inside the co
 
 ## Security
 
-**Use only relays you trust.** Before reusing a provider name, check for credentials supplied through `--api-key` or `auth.json`. Higher-priority credentials may override the relay key and be sent to that site instead.
+**Trust the destination, not just the file.** Pi may prioritize runtime (`--api-key`) or stored (`auth.json`) credentials. Relay blocks activation when it detects these sources and unregisters affected relays at session start. Native headers can follow a provider to another site; Relay can block a URL change when the native entry still supplies headers. Back up and remove the migrated entry and restart before switching. Keep site secrets out of shared defaults, definitions and overrides.
 
-**API keys are stored in plain text in local JSON files.**
+**Environment references:** v2 accepts `$NAME` and `${NAME}` in API keys and headers, including model headers. Pi resolves references for requests. Migration and native export keep the reference text, not its resolved value. Use `$$` for a literal dollar sign. Leading `!command` credentials and headers are rejected, not executed by Relay. Pi itself can execute commands from native files: never install untrusted JSON. Only trusted local v2 backups may restore referenced credentials through `/relay backup`; guard the backup directory too.
+
+**Literal keys and headers are plain text.** Manual diagnostics don’t expand variables or use Pi’s session credentials. Keyed probes are skipped if the key or a probe header contains `$`. Use Pi itself to verify authentication.
 
 - Never commit `relay-profiles.json` to Git or share it publicly.
 - Revoke old keys promptly when you replace them or suspect a leak.
@@ -262,4 +304,4 @@ npm run check
 npm test
 ```
 
-Tests use temporary directories and loopback services. No real API key is needed. The extension has been verified with Pi 1.11.0 on macOS. It has not yet been tested on Windows or Linux hardware.
+Tests use temporary directories and loopback services. No real API key is needed.

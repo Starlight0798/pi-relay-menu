@@ -163,7 +163,8 @@ test('home separates channel browsing from global tasks, browsing alone never sw
   assert.equal(pages[1][1].length,2); // q and back, not p
   assert.match(pages[2][0],/为 q 切换线路/);
   assert.match(pages[5][0],/管理线路与设置/);
-  assert.equal(pages[5][1].length,10); // nine tasks and back
+  assert.equal(pages[5][1].length,15); // fourteen tasks and back
+  for (const cmd of ['models','inspect','migrate','export','undo']) assert.ok(pages[5][1].some(s=>s.includes(`/relay ${cmd}`)));
   assert.deepEqual(await loadConfig(),f.data);
   assert.deepEqual(f.errors,[]);
 });

@@ -4,8 +4,8 @@ import { resolveRelay, type ResolvedRelay } from './provider.ts';
 
 // Ignore presentation-only edits (name, favorite, note) and recency.
 export function sameRoute(a: Relay, b: ResolvedRelay) {
-  const route = ({id, baseUrl, apiKey, api, headers, compat, modelMap, catalog}: Relay & Partial<ResolvedRelay>) =>
-    ({id, baseUrl, apiKey, api, headers, compat, modelMap, catalog});
+  const route = ({id, baseUrl, apiKey, authHeader, api, headers, compat, modelMap, catalog}: Relay & Partial<ResolvedRelay>) =>
+    ({id, baseUrl, apiKey, authHeader, api, headers, compat, modelMap, catalog});
   return equal(route(a), route(b));
 }
 

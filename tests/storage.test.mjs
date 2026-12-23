@@ -136,6 +136,13 @@ test('apply failure releases lock; failed atomic replacement rolls back exactly 
   assert.deepEqual(await readdir(agentDir()), ['relay-profiles.json']);
 });
 
+test('failed migration does not shadow the previous undo snapshot', async () => {
+  await transact(empty, snapshot(), 'migration', async () => async () => {});
+  const [original] = await listBackups();
+  await assert.rejects(transact(snapshot(), empty, 'migration', async () => { throw Error('failed'); }));
+  assert.deepEqual((await listBackups()).filter(name => name.endsWith('-migration.json')), [original]);
+  assert.deepEqual(await loadConfig(), snapshot());
+});
 test('backups keep the newest ten, reject traversal, links and invalid contents', async () => {
   const names = [];
   for (let i = 0; i < 12; i++) {

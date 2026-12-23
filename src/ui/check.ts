@@ -9,9 +9,9 @@ import type { Menu } from './profiles.ts';
 
 // Compare effective request settings in memory only, never format them for display.
 function settings(group: ProviderProfiles, relay: Relay) {
-  const { apiKey, headers, api, compat, catalog, modelMap } = resolveRelay(group,relay);
+  const { apiKey, authHeader, headers, api, compat, catalog, modelMap } = resolveRelay(group,relay);
   return {
-    apiKey, modelMap: modelMap ?? {}, models: catalog ?? { api, compat: compat ?? {} },
+    apiKey, authHeader, modelMap: modelMap ?? {}, models: catalog ?? { api, compat: compat ?? {} },
     headers: Object.fromEntries(Object.entries(headers ?? {}).map(([k,v]) => [k.toLowerCase(),v])),
   };
 }
@@ -29,7 +29,7 @@ export async function check(m: Menu) {
   let count = 0;
   for (const [provider,group] of providers) {
     const endpoints = new Map<string, { label: string; settings: ReturnType<typeof settings> }[]>();
-    const models = new Set(group.models?.map(model => model.id));
+    const models = new Set(group.modelMode === 'inherit' ? [] : group.models?.filter(m => !m.type || m.type === 'chat').map(m => m.id));
     const unmapped = new Set(models);
     const auth = group.relays.length && authFinding(m.ctx,provider);
     if (auth) rows.push(`${provider} · ${auth}`);
@@ -55,7 +55,7 @@ export async function check(m: Menu) {
       const targets = new Map<string,string[]>();
       for (const [source,target] of Object.entries(relay.modelMap ?? {})) {
         unmapped.delete(source);
-        if (group.models && !models.has(source)) report(fmt(t.stale,source));
+        if (group.models && (!group.modelMode || group.modelMode === 'replace') && !models.has(source)) report(fmt(t.stale,source));
         const sources = targets.get(target) ?? [];
         sources.push(source);
         targets.set(target,sources);

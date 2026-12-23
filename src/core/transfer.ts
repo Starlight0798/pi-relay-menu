@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { ProviderProfiles, Relay, RelayConfig } from './types.ts';
-import { checkUrl, validateConfig } from './validation.ts';
+import { checkUrl, upgradeDraft, validateConfig } from './validation.ts';
 import { transferText as t } from '../i18n/transfer.ts';
 
 type Fields = Record<string, unknown>;
@@ -58,14 +58,21 @@ function literalHeaders(headers: unknown) {
   return headers === undefined || (object(headers) && Object.values(headers).every(literal));
 }
 
-function sharedFields({ defaults, models }: ProviderProfiles) {
-  return { ...(defaults && { defaults }), ...(models && { models }) };
+function sharedFields({ current, previous, relays, ...fields }: ProviderProfiles) {
+  return fields;
 }
 
-export function restoreConfig(value: unknown): RelayConfig {
+export function restoreConfig(value: unknown, localBackup = false): RelayConfig {
   const config = validateConfig(value);
-  if (!Object.values(config.providers).every(group =>
-    literalHeaders(group.defaults?.headers) && group.relays.every(r => literal(r.apiKey) && literalHeaders(r.headers)))) {
+  // Only the agent's own backups may refer to local environment credentials.
+  // An arbitrary imported file could otherwise direct them to a different host.
+  if (localBackup && config.version === 2) return config;
+  if (!Object.values(config.providers).every(group => {
+    const models = [...(group.models ?? []), ...Object.values(group.modelOverrides ?? {}),
+      ...Object.values(group.imageModelOverrides ?? {}), ...Object.values(group.classifierModelOverrides ?? {})];
+    return models.every(m => literalHeaders((m as Fields).headers)) && literalHeaders(group.defaults?.headers) &&
+      group.relays.every(r => literal(r.apiKey) && literalHeaders(r.headers));
+  })) {
     throw new Error(t.unsafeBackup);
   }
   return config;
@@ -79,7 +86,7 @@ function unique(seed: string, used: string[]) {
 }
 
 function sameEndpoint(a: Relay, b: Relay) {
-  return a.baseUrl === b.baseUrl && a.apiKey === b.apiKey && a.api === b.api &&
+  return a.baseUrl === b.baseUrl && a.apiKey === b.apiKey && a.api === b.api && a.authHeader === b.authHeader &&
     isDeepStrictEqual(a.headers, b.headers) && isDeepStrictEqual(a.compat, b.compat) && isDeepStrictEqual(a.modelMap, b.modelMap);
 }
 
@@ -107,6 +114,10 @@ export async function planImport(config: RelayConfig, text: string, missingUrl: 
   }
 
   if (source.native) {
+    if (source.native.version !== next.version) {
+      upgradeDraft(next);
+      upgradeDraft(source.native);
+    }
     for (const [provider, group] of Object.entries(source.native.providers)) {
       const local = next.providers[provider];
       const shared = sharedFields(group);
@@ -116,7 +127,7 @@ export async function planImport(config: RelayConfig, text: string, missingUrl: 
         counts.conflicts += group.relays.length;
         continue;
       }
-      if (!local && (shared.defaults || shared.models)) {
+      if (!local && Object.keys(shared).length) {
         next.providers[provider] = { ...shared, relays: [] };
         newProfiles++;
       }
@@ -161,7 +172,7 @@ export async function planImport(config: RelayConfig, text: string, missingUrl: 
 }
 
 export function subset(config: RelayConfig, selected: Set<Relay>): RelayConfig {
-  const result: RelayConfig = { version: 1, providers: {} };
+  const result: RelayConfig = { version: config.version, providers: {} };
   for (const [provider, group] of Object.entries(config.providers)) {
     const relays = group.relays.filter(r => selected.has(r));
     if (!relays.length) continue;
@@ -175,7 +186,7 @@ export async function writeExport(filename: string, config: RelayConfig, redacte
   validateConfig(config);
   // Allowlist only public summary fields; URLs can contain tokens even in the path.
   const output = redacted ? {
-    version: 1, redacted: true,
+    version: config.version, redacted: true,
     providers: Object.fromEntries(Object.entries(config.providers).map(([provider, group]) => [provider, {
       relays: group.relays.map(r => ({ name: r.name, baseUrl: checkUrl(r.baseUrl).origin })),
     }])),

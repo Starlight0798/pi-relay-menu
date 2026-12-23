@@ -1,5 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { RelayConfig } from "../core/types.ts";
+import { composeCatalog, mergeHeaders } from '../core/catalog.ts';
 import { diagnosticText as t } from '../i18n/diagnostics.ts';
 import { fmt } from '../i18n/index.ts';
 import { saveResults, targets } from "./cache.ts";
@@ -44,13 +45,21 @@ async function batchScope(ctx: ExtensionContext, names: string[], available: Tar
   }
 }
 
+function probeModels(ctx: ExtensionContext, config: RelayConfig, provider: string, relay: Target['relay']) {
+  const group = config.providers[provider];
+  if (relay.catalog) return relay.catalog.filter(m => !m.type || m.type === 'chat');
+  const base = ctx.modelRegistry.getModelsOfType('chat', provider).filter(m => m.api !== 'pi-virtual');
+  // Never copy resolved registry headers into a probe. Only use the chosen line and local settings.
+  const chat = group.modelMode === 'merge' ? group.models?.filter(m => !m.type || m.type === 'chat') : undefined;
+  const raw = group.relays.find(r => r.id === relay.id)!;
+  return composeCatalog(base.map(({headers, ...m}) => m), {...group, models:chat}, raw);
+}
 async function chooseModels(ctx: ExtensionContext, config: RelayConfig, selected: Target[], mode: Mode) {
   const models = new Map<string, Model>();
   for (const { provider, relay } of selected) {
     if (mode === "network" || (mode === "auth" && relay.api) || models.has(provider)) continue;
     const group = config.providers[provider];
-    const chat: Model[] = group.models?.map(m => ({ id: m.id, api: m.api ?? group.defaults!.api! })) ??
-      ctx.modelRegistry.getModelsOfType('chat', provider).filter(m => m.api !== 'pi-virtual');
+    const chat: Model[] = probeModels(ctx, config, provider, relay).flatMap(({id, api}) => api ? [{id, api}] : []);
     const current = ctx.model;
     if (!group.models && current?.provider === provider && current.api !== 'pi-virtual' && !chat.some(m => m.id === current.id)) chat.unshift(current);
     if (!chat.length) continue;
@@ -82,8 +91,9 @@ export async function diagnostics(ctx: ExtensionContext, config: RelayConfig, pr
   if (!models) return;
   const plans = selected.map(target => {
     const model = models.get(target.provider);
-    const custom = target.relay.catalog?.find(m => m.id === model?.id);
-    const relay = custom ? { ...target.relay, api: custom.api, compat: custom.compat } : target.relay;
+    const custom = mode === 'model' && model && probeModels(ctx,config,target.provider,target.relay).find(m => m.id === model.id);
+    const relay = custom ? { ...target.relay, api: custom.api, compat: custom.compat,
+      headers: mergeHeaders(target.relay.headers, custom.headers) } : target.relay;
     return { target, plan: prepare(relay, mode, model) };
   });
   const requests = plans.filter(({ plan }) => plan.request);

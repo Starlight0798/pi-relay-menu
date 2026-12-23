@@ -12,6 +12,22 @@ import { check } from './check.ts';
 import { welcome } from './welcome.ts';
 import { resolveRelay } from '../core/provider.ts';
 import { sameRoute } from '../core/selection.ts';
+import { nativeText as native } from '../i18n/native.ts';
+import { listBackups, readBackup } from '../core/storage.ts';
+import { restoreConfig } from '../core/transfer.ts';
+import { manageModels } from './models.ts';
+import { inspect } from './inspect.ts';
+import { migrate } from './migration.ts';
+import { exportNative } from './native-export.ts';
+
+async function undoMigration({ctx, commit}: Menu) {
+  const file = (await listBackups()).find(name => name.endsWith('-migration.json'));
+  if (!file) return ctx.ui.notify(native.missing, 'warning');
+  const before = restoreConfig(await readBackup(file), true);
+  if (!await ctx.ui.confirm(native.undo, `${file}\n${native.warning}`)) return;
+  await commit(before, 'restore');
+  ctx.ui.notify(native.restored, 'info');
+}
 
 export function matches(query: string, text: string) {
   let position = 0;
@@ -90,6 +106,11 @@ const tools: Record<string, (m:Menu)=>Promise<void>> = {
   transfer: d => transfer(d.ctx,d.config,d.commit),
   backup: d => backups(d.ctx,d.config,d.commit),
   settings, provider:providerSettings,
+  migrate: d => migrate(d.ctx,d.config,d.commit),
+  models: d => manageModels(d.ctx,d.config,d.commit),
+  inspect: d => inspect(d.ctx,d.config),
+  export: d => exportNative(d.ctx,d.config),
+  undo: undoMigration,
 };
 
 function management(m:Menu) {
@@ -104,6 +125,9 @@ function management(m:Menu) {
       {label:t.backup, hint:t.backupHint, run:() => screen(m,'',tools.backup)},
       {label:t.settings, hint:t.settingsHint, run:() => screen(m,'',tools.settings)},
       {label:languageLabel, hint:names[language()], run:() => chooseLanguage(d)},
+      ...(['models','inspect','migrate','export','undo'] as const).map(key => ({
+        label:native[key], hint:`/relay ${key}`, run:() => screen(m,'',tools[key]),
+      })),
     ];
     const width = Math.max(...tasks.map(task=>visibleWidth(task.label)));
     const rows = tasks.map(({label,hint})=>`${label}${' '.repeat(width-visibleWidth(label))}  ·  ${hint}`);

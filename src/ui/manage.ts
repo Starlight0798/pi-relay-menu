@@ -79,7 +79,7 @@ export async function remove({ctx,config,active,commit}:Menu, {provider,relay:r}
   forgetRelay(g,r.id);
   if (disable) r.disabled=true;
   else g.relays=g.relays.filter(item=>item.id!==r.id);
-  if (!g.relays.length && !g.defaults && !g.models) delete config.providers[provider];
+  if (!g.relays.length && !g.defaults && !g.models && !g.modelOverrides && !g.imageModelOverrides && !g.classifierModelOverrides) delete config.providers[provider];
   await commit(config,'change');
   ctx.ui.notify(fmt(disable?t.disabledRelay:t.deletedRelay,r.name),'info');
 }

@@ -154,7 +154,7 @@ export async function backups(ctx: ExtensionContext, config: RelayConfig, commit
       }
       return;
     }
-    next = restoreConfig(await readBackup(files[labels.indexOf(choice)]));
+    next = restoreConfig(await readBackup(files[labels.indexOf(choice)]), true);
     const groups = Object.values(next.providers);
     const total = groups.reduce((sum, g) => sum + g.relays.length, 0);
     if (!await ctx.ui.confirm(t.confirmRestore, `${choice}\n${fmt(t.restoreWarning, groups.length, total, t.plaintext)}`)) return;

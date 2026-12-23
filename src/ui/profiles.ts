@@ -64,9 +64,13 @@ export async function advanced({ctx,config,commit}:Menu, {provider,relay}:Choice
 }
 
 export async function mapModel({ctx,config,commit}:Menu, {provider,relay}:Choice) {
-  const resolved = resolveRelay(config.providers[provider], relay);
-  const catalog = resolved.catalog ?? ctx.modelRegistry.getAll().filter(m => m.provider === provider)
-    .map(m => ({id: m.id, api: resolved.api ?? m.api}));
+  const group = config.providers[provider];
+  const resolved = resolveRelay(group, relay);
+  const catalog = resolved.catalog?.filter(m => !m.type || m.type === 'chat') ?? [
+    ...ctx.modelRegistry.getAll().filter(m => m.provider === provider).map(m => ({id:m.id, api:resolved.api ?? m.api})),
+    ...(group.modelMode === 'merge' ? group.models ?? [] : []).filter(m => !m.type || m.type === 'chat')
+      .map(m => ({id:m.id, api:relay.api ?? m.api ?? group.defaults?.api})),
+  ];
   if (catalog.some(m => m.api?.startsWith('google-'))) {
     ctx.ui.notify(t.googleWarning,'warning');
   }

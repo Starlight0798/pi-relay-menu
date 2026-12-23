@@ -1,17 +1,20 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { coreText as t } from '../i18n/core.ts';
+import { profileText } from '../i18n/profiles.ts';
 import { fmt, setLanguage } from '../i18n/index.ts';
-import { validateConfig } from './validation.ts';
+import { upgradeDraft, validateConfig } from './validation.ts';
 import type { Relay, RelayConfig, Commit, ProviderProfiles } from './types.ts';
 import { loadConfig, transact } from './storage.ts';
-import { mergeCompat, resolveRelay, type ResolvedRelay } from './provider.ts';
+import { resolveRelay, type ResolvedRelay } from './provider.ts';
+import { nativeHeaderGuard, needsBaseline, registration, withBaseline } from './registration.ts';
 
 export type Runtime = {
   pi: ExtensionAPI;
   active: Map<string, ResolvedRelay>;
   previous: Map<string, ResolvedRelay>;
   settings?: RelayConfig['settings'];
+  startupGuard?: Awaited<ReturnType<typeof nativeHeaderGuard>>;
 };
 
 // Keep a session snapshot so a second Pi instance cannot silently retarget /relay last.
@@ -29,31 +32,15 @@ function needsCatalog(relay: Relay) {
   return !!relay.api || Object.keys(relay.compat ?? {}).length > 0;
 }
 
-function relayModels(registry: ExtensionContext["modelRegistry"], provider: string, relay: Relay) {
-  const chat = registry.getModelsOfType("chat", provider).filter((m) => m.api !== "pi-virtual");
-  if (!chat.length) throw new Error(fmt(t.noChatModels, provider));
-  // Supplying models replaces the whole catalog. Preserve all model types and metadata.
-  return [
-    ...chat.map((model) => ({
-      ...model, baseUrl: relay.baseUrl, api: relay.api || model.api,
-      compat: mergeCompat(model.compat, relay.compat),
-    })),
-    ...registry.getModelsOfType("image", provider).map((model) => ({ ...model, baseUrl: relay.baseUrl })),
-    ...registry.getModelsOfType("classifier", provider).map((model) => ({ ...model, baseUrl: relay.baseUrl })),
-  ];
-}
-
-function registerRelay({ pi, active }: Runtime, provider: string, relay: ResolvedRelay, ctx?: ExtensionContext) {
+function registerRelay({ pi, active }: Runtime, provider: string, relay: ResolvedRelay, group: ProviderProfiles,
+  ctx?: ExtensionContext, initial?: ExtensionContext['modelRegistry']) {
   // Pi retains absent registration fields. Remove our previous overlay before reading
   // the baseline so neither headers nor copied model capabilities leak across sites.
   const previous = active.get(provider);
   const oldConfig = previous && ctx?.modelRegistry.getRegisteredProviderConfig(provider);
   if (previous) pi.unregisterProvider(provider);
   try {
-    const models = relay.catalog ?? (ctx && needsCatalog(relay) ? relayModels(ctx.modelRegistry, provider, relay) : undefined);
-    pi.registerProvider(provider, {
-      baseUrl: relay.baseUrl, apiKey: relay.apiKey, headers: relay.headers, models,
-    });
+    pi.registerProvider(provider, registration(initial ?? ctx?.modelRegistry, provider, group, relay));
     active.set(provider, relay);
   } catch (error) {
     if (oldConfig) pi.registerProvider(provider, oldConfig);
@@ -71,6 +58,11 @@ export function status(runtime: Runtime, ctx: ExtensionContext, model = ctx.mode
 
 export class Cancelled extends Error {}
 
+function definitions(group?: ProviderProfiles) {
+  if (!group) return;
+  const {current, previous, relays, ...fields} = group;
+  return fields;
+}
 // Only follow explicit selections and edits affecting this session. Another process's
 // current selection must not redirect this session when we save an unrelated field.
 function changes(runtime: Runtime, base: RelayConfig, next: RelayConfig) {
@@ -85,7 +77,7 @@ function changes(runtime: Runtime, base: RelayConfig, next: RelayConfig) {
     else if (active) {
       const old = resolved(before,active.id);
       const edited = resolved(after,active.id);
-      if (!equal(old,edited) || (before?.current === active.id && !after?.current)) {
+      if (!equal(old,edited) || !equal(definitions(before), definitions(after)) || (before?.current === active.id && !after?.current)) {
         if (old && (active.baseUrl !== old.baseUrl || active.apiKey !== old.apiKey)) throw new Error(`${p}${t.changedElsewhere}`);
         plan.set(p, edited?.disabled || (before?.current === active.id && !after?.current) ? undefined : edited);
       }
@@ -98,7 +90,7 @@ export function hasHigherPriorityAuth(ctx: ExtensionContext, provider: string) {
   const source = ctx.modelRegistry.getProviderAuthStatus?.(provider)?.source;
   return source === 'runtime' || source === 'stored';
 }
-async function applyPlan(runtime: Runtime, ctx: ExtensionContext, plan: Map<string, ResolvedRelay | undefined>) {
+async function applyPlan(runtime: Runtime, ctx: ExtensionContext, plan: Map<string, ResolvedRelay | undefined>, base: RelayConfig, next: RelayConfig) {
   const {pi,active} = runtime;
   const model = ctx.model;
   const undo: Array<() => void> = [];
@@ -120,14 +112,14 @@ async function applyPlan(runtime: Runtime, ctx: ExtensionContext, plan: Map<stri
         pi.unregisterProvider(p);
         active.delete(p);
         if (previous && snapshot) { pi.registerProvider(p, snapshot); active.set(p, previous); }
-        else if (previous) registerRelay(runtime,p,previous,ctx);
+        else if (previous) registerRelay(runtime,p,previous,base.providers[p],ctx);
       });
-      if (relay) registerRelay(runtime,p,relay,ctx);
+      if (relay) registerRelay(runtime,p,relay,next.providers[p],ctx);
       else { pi.unregisterProvider(p); active.delete(p); }
     }
-    if (model && plan.has(model.provider) && plan.get(model.provider)) {
+    if (model && plan.has(model.provider) && (plan.get(model.provider) || base.providers[model.provider]?.modelMode)) {
       const refreshed = ctx.modelRegistry.find(model.provider,model.id);
-      if (!refreshed || refreshed.baseUrl !== plan.get(model.provider)?.baseUrl || !await pi.setModel(refreshed)) {
+      if (!refreshed || (plan.get(model.provider) && refreshed.baseUrl !== plan.get(model.provider)?.baseUrl) || !await pi.setModel(refreshed)) {
         throw new Error(fmt(t.refreshModelFailed, model.provider, model.id));
       }
     }
@@ -140,32 +132,44 @@ async function applyPlan(runtime: Runtime, ctx: ExtensionContext, plan: Map<stri
 
 export function makeCommit(runtime:Runtime, ctx:ExtensionContext, base:RelayConfig, onSaved?:(saved:RelayConfig)=>void):Commit {
   return async (next, reason) => {
-    validateConfig(next);
+    if (reason !== 'restore' && Object.values(next.providers).some(g => g.relays.some(r => r.apiKey.startsWith('$')))) upgradeDraft(next);
+    next = validateConfig(next);
     const plan = reason === 'restore' ? new Map([...new Set([...runtime.active.keys(), ...Object.keys(next.providers)])].map(p=> {
       const g=next.providers[p];
       return [p,resolved(g)] as const;
     })) : changes(runtime,base,next);
     const current = ctx.model;
-    if (current && plan.has(current.provider)) {
+    if (current && plan.has(current.provider) && reason !== 'restore' && !next.providers[current.provider]?.modelMode) {
       const catalog = plan.get(current.provider)?.catalog;
-      if ((catalog && !catalog.some(m => m.id === current.id)) || (!catalog && runtime.active.get(current.provider)?.catalog)) {
+      if ((catalog && !catalog.some(m => (!m.type || m.type === 'chat') && m.id === current.id)) || (!catalog && runtime.active.get(current.provider)?.catalog)) {
         throw new Error(t.removeCurrentModel);
       }
     }
+    const guard = plan.size ? await nativeHeaderGuard() : undefined;
     for (const [provider,relay] of plan) {
+      // The registry can still hold headers after models.json was moved on disk.
+      if (relay) runtime.startupGuard?.(provider, relay);
+      if (relay) guard?.(provider, relay);
       if (relay && hasHigherPriorityAuth(ctx,provider)) throw new Error(`${provider}${t.higherPriorityCredentials}`);
     }
     const insecure = new Set<string>();
+    const sharedHeaders = new Set<string>();
     for (const [p,group] of Object.entries(next.providers)) {
+      const models = [...(group.models ?? []), ...Object.values(group.modelOverrides ?? {}),
+        ...Object.values(group.imageModelOverrides ?? {}), ...Object.values(group.classifierModelOverrides ?? {})];
+      const hasModelHeaders = models.some(m => Object.keys(m.headers ?? {}).length);
       for (const r of group.relays) {
         const old = base.providers[p]?.relays.find(b => b.id === r.id);
+        if (hasModelHeaders && old?.baseUrl !== r.baseUrl) sharedHeaders.add(`${p} → ${new URL(r.baseUrl).origin}`);
         if (/^http:/i.test(r.baseUrl) && (old?.baseUrl !== r.baseUrl || old.apiKey !== r.apiKey || plan.get(p)?.id === r.id)) insecure.add(r.baseUrl);
       }
     }
-    if (insecure.size && !await ctx.ui.confirm(t.httpPlaintextTitle, fmt(t.httpPlaintextPrompt, [...insecure].join('\n')))) throw new Cancelled();
+    if (reason !== 'migration' && sharedHeaders.size && !await ctx.ui.confirm(profileText.headersWarning, [...sharedHeaders].join('\n'))) throw new Cancelled();
+    if (reason !== 'migration' && insecure.size && !await ctx.ui.confirm(t.httpPlaintextTitle, fmt(t.httpPlaintextPrompt, [...insecure].join('\n')))) throw new Cancelled();
     if (!ctx.isIdle()) throw new Error(t.requestRunning);
     const saved = await transact(base,next,reason,async merged => {
       for (const [p,r] of plan) {
+        if (!equal(definitions(next.providers[p]), definitions(merged.providers[p]))) throw new Error(`${p} ${t.relayChangedElsewhere}`);
         if (r && next.providers[p].current === r.id) {
           const desired = next.providers[p], actual = merged.providers[p];
           if (actual?.current !== r.id || actual.previous !== desired.previous ||
@@ -175,7 +179,7 @@ export function makeCommit(runtime:Runtime, ctx:ExtensionContext, base:RelayConf
         }
         if (r && !equal(resolved(merged.providers[p],r.id),r)) throw new Error(`${p} ${t.relayChangedElsewhere}`);
       }
-      return applyPlan(runtime,ctx,plan);
+      return applyPlan(runtime,ctx,plan,base,merged);
     });
     for (const p of new Set([...runtime.previous.keys(), ...plan.keys()])) {
       const group = saved.providers[p];
@@ -198,16 +202,26 @@ export async function initialize(pi: ExtensionAPI): Promise<Runtime> {
     }
   });
   const errors:string[]=[];
+  let groups: RelayConfig['providers'] = {};
   try {
     const config = await loadConfig(setLanguage);
     runtime.settings=config.settings;
-    for (const [p,g] of Object.entries(config.providers)) {
-      rememberPrevious(runtime,p,g);
-      const r = resolved(g);
-      if (r) {
-        try { registerRelay(runtime,p,r); } catch { errors.push(`${p}${t.registerFailed}`); }
+    groups = config.providers;
+    const guard = await nativeHeaderGuard();
+    runtime.startupGuard = guard;
+    const start = (registry?: ExtensionContext['modelRegistry']) => {
+      for (const [p,g] of Object.entries(groups)) {
+        rememberPrevious(runtime,p,g);
+        try {
+          const r = resolved(g);
+          if (!r) continue;
+          guard(p,r);
+          registerRelay(runtime,p,r,g,undefined,needsBaseline(g) ? registry : undefined);
+        } catch { errors.push(`${p}${t.registerFailed}`); }
       }
-    }
+    };
+    if (Object.values(groups).some(g => g.current && needsBaseline(g) && g.modelMode !== 'replace')) await withBaseline(start);
+    else start();
   } catch (e) { errors.push(fmt(t.configReadFailed, (e as Error).message)); }
   pi.on('session_start', (_,ctx) => {
     for (const error of errors) ctx.ui.notify(error,'error');
@@ -218,8 +232,8 @@ export async function initialize(pi: ExtensionAPI): Promise<Runtime> {
         ctx.ui.notify(`${p}${t.higherPriorityCredentialsSession}`,'error');
         continue;
       }
-      if (r.catalog || !needsCatalog(r)) continue;
-      try { registerRelay(runtime,p,r,ctx); } catch {
+      if (r.catalog || !needsCatalog(r) || needsBaseline(groups[p])) continue;
+      try { registerRelay(runtime,p,r,groups[p],ctx); } catch {
         pi.unregisterProvider(p);
         runtime.active.delete(p);
         ctx.ui.notify(`${p}${t.advancedConfigFailed}`, 'error');

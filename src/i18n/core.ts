@@ -38,7 +38,7 @@ export const coreText = messages({
 
   invalidBaseUrl: 'Base URL 无效',
   baseUrlRequirements: '请使用不含凭据、查询参数或片段的 HTTP(S) Base URL',
-  needsV1Providers: '需要 v1 providers 配置',
+  needsV1Providers: '需要 v1 或 v2 providers 配置',
   invalidProviderOrRelays: 'Provider 或线路列表无效',
   separator: '：',
   invalidRelayConfig: '线路配置或 modelMap 无效',
@@ -93,7 +93,7 @@ export const coreText = messages({
 
   invalidBaseUrl: 'Invalid Base URL',
   baseUrlRequirements: 'Use an HTTP(S) Base URL without credentials, query parameters, or fragments',
-  needsV1Providers: 'A v1 providers configuration is required',
+  needsV1Providers: 'A v1 or v2 providers configuration is required',
   invalidProviderOrRelays: 'Invalid Provider or relay list',
   separator: ': ',
   invalidRelayConfig: 'Invalid relay configuration or modelMap',

@@ -10,7 +10,7 @@ import type { Language } from '../i18n/index.ts';
 import type { RelayConfig } from "./types.ts";
 import { InvalidRelayUrl, validateConfig } from './validation.ts';
 
-const BACKUP_NAME = /^\d{16}-(?:manual|edit|remove|delete|restore|import|change)\.json$/;
+const BACKUP_NAME = /^\d{16}-(?:manual|edit|remove|delete|restore|import|export|migration|upgrade|change)\.json$/;
 const KEEP = 10;
 
 export function agentDir(): string {
@@ -205,11 +205,17 @@ function mergeGroup(base: Group | undefined, next: Group | undefined, latest: Gr
   if (current !== undefined && (!merged.has(current) || merged.get(current)?.disabled)) conflict();
   const result = { ...latest, relays: [...merged.values()] };
   const defaults = mergeValue(base?.defaults, next.defaults, latest.defaults);
-  const models = mergeValue(base?.models, next.models, latest.models);
+  // A mode change and edits to any model definition affect the same effective catalog.
+  const catalog = (group?: Group) => {
+    if (!group) return {};
+    const {relays, defaults, current, previous, ...fields} = group;
+    return fields;
+  };
+  const definitions = mergeValue(catalog(base), catalog(next), catalog(latest));
   if (defaults === undefined) delete result.defaults;
   else result.defaults = defaults;
-  if (models === undefined) delete result.models;
-  else result.models = models;
+  for (const field of Object.keys(catalog(latest))) Reflect.deleteProperty(result, field);
+  Object.assign(result, definitions);
   if (current === undefined) delete result.current;
   else result.current = current;
   if (previous === undefined) delete result.previous;
@@ -223,7 +229,7 @@ function merge(base: RelayConfig, next: RelayConfig, latest: RelayConfig): Relay
   const settings = (config: RelayConfig) => new Map(Object.entries(config.settings ?? {}));
   const groups = mergeMap(providers(base), providers(next), providers(latest), mergeGroup);
   const options = mergeMap(settings(base), settings(next), settings(latest));
-  const result = { ...latest, providers: Object.fromEntries(groups) };
+  const result = { ...latest, version: mergeValue(base.version, next.version, latest.version), providers: Object.fromEntries(groups) };
   if (options.size || mergeValue(!!base.settings, !!next.settings, !!latest.settings)) {
     result.settings = Object.fromEntries(options);
   } else delete result.settings;
@@ -244,11 +250,20 @@ export async function transact(
     if (reason === 'restore' && !equal(original, latest)) conflict();
     const merged = merge(original, desired, latest);
     const changed = !equal(latest, merged);
-    if (changed && reason !== undefined) await backupLocked(path, latest, reason);
+    const backup = reason ?? (merged.version !== latest.version ? 'upgrade' : undefined);
+    const name = changed && backup !== undefined ? await backupLocked(path, latest, backup) : undefined;
+    // Retain the safety copy but never let a failed attempt shadow the last successful undo.
+    async function failedMigration() {
+      if (!name || reason !== 'migration') return;
+      const dir = `${path}.backups`;
+      try { await rename(join(dir,name), join(dir,name.replace('-migration.json','-change.json'))); }
+      catch { throw new Error(t.saveBackupFailed); }
+    }
     let rollback: () => Promise<void>;
     try {
       rollback = await apply(structuredClone(merged));
     } catch (error) {
+      await failedMigration();
       if (error instanceof AggregateError) throw new Error(t.applyRollbackFailed);
       throw new Error(t.applyFailed);
     }
@@ -259,8 +274,10 @@ export async function transact(
         try {
           await rollback();
         } catch {
+          await failedMigration();
           throw new Error(t.saveRollbackFailed);
         }
+        await failedMigration();
         throw new Error(t.saveRolledBack);
       }
     }

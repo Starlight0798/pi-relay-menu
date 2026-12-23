@@ -172,7 +172,7 @@ test('拒绝动态凭据、无效地址、歧义字段和非法配置，错误�
   assert.equal(result.counts.skipped, blocks.length);
   assert.deepEqual(result.next, empty);
   for (const text of ['"p":{"apiKey":"private-key","baseUrl":"a","baseUrl":"b"}',
-    '{"version":2,"providers":{}}', '"p":{"apiKey":"private-key" BAD}', '{"providers":{"__proto__":{}}}']) {
+    '{"version":3,"providers":{}}', '"p":{"apiKey":"private-key" BAD}', '{"providers":{"__proto__":{}}}']) {
     await assert.rejects(planImport(empty, text, assert.fail), e => !e.message.includes('private-key'));
   }
   const dynamic = { version: 1, providers: { openai: { relays: [{ ...relay, apiKey: '$SECRET' }] } } };

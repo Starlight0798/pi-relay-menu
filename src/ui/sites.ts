@@ -197,7 +197,7 @@ export async function sites(ctx: ExtensionContext, config: RelayConfig, active: 
         if (action === 'disable') relay.disabled = true;
         else {
           profiles.relays = profiles.relays.filter(item => item !== relay);
-          if (!profiles.relays.length && !profiles.defaults && !profiles.models) delete config.providers[provider];
+          if (!profiles.relays.length && !profiles.defaults && !profiles.models && !profiles.modelOverrides && !profiles.imageModelOverrides && !profiles.classifierModelOverrides) delete config.providers[provider];
         }
       };
       break;
