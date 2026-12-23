@@ -7,7 +7,19 @@ import type { Relay, RelayConfig, Commit, ProviderProfiles } from './types.ts';
 import { loadConfig, transact } from './storage.ts';
 import { mergeCompat, resolveRelay, type ResolvedRelay } from './provider.ts';
 
-export type Runtime = { pi: ExtensionAPI; active: Map<string, ResolvedRelay>; settings?: RelayConfig['settings'] };
+export type Runtime = {
+  pi: ExtensionAPI;
+  active: Map<string, ResolvedRelay>;
+  previous: Map<string, ResolvedRelay>;
+  settings?: RelayConfig['settings'];
+};
+
+// Keep a session snapshot so a second Pi instance cannot silently retarget /relay last.
+function rememberPrevious(runtime: Runtime, provider: string, group?: ProviderProfiles) {
+  const prior = group?.previous && resolved(group,group.previous);
+  if (prior) runtime.previous.set(provider,prior);
+  else runtime.previous.delete(provider);
+}
 
 function resolved(group: ProviderProfiles | undefined, id = group?.current) {
   const relay = group?.relays.find(r => r.id === id);
@@ -82,7 +94,7 @@ function changes(runtime: Runtime, base: RelayConfig, next: RelayConfig) {
   return plan;
 }
 
-function hasHigherPriorityAuth(ctx: ExtensionContext, provider: string) {
+export function hasHigherPriorityAuth(ctx: ExtensionContext, provider: string) {
   const source = ctx.modelRegistry.getProviderAuthStatus?.(provider)?.source;
   return source === 'runtime' || source === 'stored';
 }
@@ -154,10 +166,22 @@ export function makeCommit(runtime:Runtime, ctx:ExtensionContext, base:RelayConf
     if (!ctx.isIdle()) throw new Error(t.requestRunning);
     const saved = await transact(base,next,reason,async merged => {
       for (const [p,r] of plan) {
+        if (r && next.providers[p].current === r.id) {
+          const desired = next.providers[p], actual = merged.providers[p];
+          if (actual?.current !== r.id || actual.previous !== desired.previous ||
+              (desired.previous && !equal(resolved(actual,desired.previous),resolved(desired,desired.previous)))) {
+            throw new Error(`${p} ${t.relayChangedElsewhere}`);
+          }
+        }
         if (r && !equal(resolved(merged.providers[p],r.id),r)) throw new Error(`${p} ${t.relayChangedElsewhere}`);
       }
       return applyPlan(runtime,ctx,plan);
     });
+    for (const p of new Set([...runtime.previous.keys(), ...plan.keys()])) {
+      const group = saved.providers[p];
+      if (!group?.previous || reason === 'restore' ||
+          (plan.has(p) && plan.get(p)?.id === group.current)) rememberPrevious(runtime,p,group);
+    }
     runtime.settings = saved.settings;
     onSaved?.(saved);
     status(runtime,ctx);
@@ -165,7 +189,7 @@ export function makeCommit(runtime:Runtime, ctx:ExtensionContext, base:RelayConf
 }
 
 export async function initialize(pi: ExtensionAPI): Promise<Runtime> {
-  const runtime: Runtime = {pi,active:new Map()};
+  const runtime: Runtime = {pi,active:new Map(),previous:new Map()};
   pi.on('before_provider_request', ({payload}, {model}) => {
     if (!model || !payload || typeof payload !== 'object' || !('model' in payload)) return;
     const relay = runtime.active.get(model.provider);
@@ -178,6 +202,7 @@ export async function initialize(pi: ExtensionAPI): Promise<Runtime> {
     const config = await loadConfig(setLanguage);
     runtime.settings=config.settings;
     for (const [p,g] of Object.entries(config.providers)) {
+      rememberPrevious(runtime,p,g);
       const r = resolved(g);
       if (r) {
         try { registerRelay(runtime,p,r); } catch { errors.push(`${p}${t.registerFailed}`); }

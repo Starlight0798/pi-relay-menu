@@ -83,7 +83,7 @@ test('search, overview, duplicate names, cancellation, copy, disabled items, bac
   assert.equal(g.current,undefined);
   assert.ok(g.relays[1].disabled);
   assert.notEqual(g.relays[2].id,g.relays[1].id);
-  await f.run('', ['C (']);
+  await f.run('', ['C · 未测试']);
   assert.equal((await loadConfig()).providers.p.current,g.relays[2].id);
   assert.doesNotMatch(JSON.stringify(f.prompts),/secret-/);
   assert.deepEqual(f.errors,[]);
@@ -163,7 +163,7 @@ test('home separates channel browsing from global tasks, browsing alone never sw
   assert.equal(pages[1][1].length,2); // q and back, not p
   assert.match(pages[2][0],/为 q 切换线路/);
   assert.match(pages[5][0],/管理线路与设置/);
-  assert.equal(pages[5][1].length,9); // eight tasks and back
+  assert.equal(pages[5][1].length,10); // nine tasks and back
   assert.deepEqual(await loadConfig(),f.data);
   assert.deepEqual(f.errors,[]);
 });
@@ -232,4 +232,88 @@ test('invalid profiles still report errors in the selected language without echo
   assert.equal(f.registered.size,0);
   await writeFile(configPath(),JSON.stringify({version:1, providers:{},settings:{language:'fr'}}));
   await assert.rejects(loadConfig(),/Invalid relay configuration/);
+});
+
+test('last toggles per provider via command and home, preserves history on reselect and restart',async t=>{
+  const f=await setup(t);
+  await f.start();
+  await f.run('last',[]);
+  assert.match(f.prompts.at(-1),/没有可安全回切/);
+  assert.deepEqual(await loadConfig(),f.data);
+  await f.run('', ['b.test']);
+  await f.run('', [0]);
+  assert.equal((await loadConfig()).providers.p.previous,'a');
+  await f.start();
+  await f.run('last',[]);
+  assert.equal(f.registered.get('p').apiKey,'secret-A');
+  await f.run('', ['切回']);
+  assert.equal(f.registered.get('p').apiKey,'secret-B');
+  const saved=await loadConfig();
+  assert.deepEqual(saved.providers.q,f.data.providers.q);
+  assert.equal(saved.providers.p.previous,'a');
+  await f.run('remove',['a.test']);
+  assert.equal((await loadConfig()).providers.p.previous,undefined);
+  assert.deepEqual(f.errors,[]);
+});
+
+test('failed quick switch rolls back; another session cannot redirect last',async t=>{
+  const f=await setup(t);
+  await f.start();
+  await f.run('', ['b.test']);
+  const saved=await loadConfig();
+  const set=f.pi.setModel;
+  f.pi.setModel=m=>m.baseUrl.includes('a.test') ? false : set(m);
+  await f.run('last',[]);
+  assert.equal(f.errors.length,1);
+  assert.equal(f.registered.get('p').apiKey,'secret-B');
+  assert.deepEqual(await loadConfig(),saved);
+  f.pi.setModel=set;
+  const changed=structuredClone(saved);
+  changed.providers.p.relays[0].baseUrl='https://changed.test';
+  await writeFile(configPath(),JSON.stringify(changed));
+  await f.run('last',[]);
+  assert.match(f.prompts.at(-1),/没有可安全回切/);
+  assert.equal(f.registered.get('p').apiKey,'secret-B');
+  await writeFile(configPath(),JSON.stringify(saved));
+  await f.run('last',[]);
+  assert.equal(f.registered.get('p').apiKey,'secret-A');
+});
+
+test('check is read-only and reports a bad URL by position without showing its contents', async t=>{
+  const f=await setup(t);
+  await f.start();
+  await f.run('check',[undefined]);
+  assert.match(f.prompts.at(-1)[0],/离线配置检查/);
+  assert.deepEqual(await loadConfig(),f.data);
+  f.data.providers.p.relays[1].baseUrl='https://secret:password@bad.test';
+  await writeFile(configPath(),JSON.stringify(f.data));
+  await f.run('check',[]);
+  assert.match(f.errors[0],/第 1 个渠道的第 2 条线路/);
+  assert.doesNotMatch(JSON.stringify(f.prompts),/secret|password|bad.test/);
+});
+
+test('welcome only opens for an empty relay list, not for explicit commands or returning users',async t=>{
+  const f=await setup(t);
+  await rm(configPath());
+  await f.start();
+  await f.run('',[undefined]);
+  assert.match(f.prompts.at(-1)[0],/欢迎使用/);
+  await f.run('check',[undefined]);
+  assert.match(f.prompts.at(-1)[0],/离线配置检查/);
+  await writeFile(configPath(),JSON.stringify(f.data));
+  await f.run('',[undefined]);
+  assert.match(f.prompts.at(-1)[1][0],/未测试/);
+});
+
+test('adding and switching records the prior relay; disabling it clears quick switch', async t=>{
+  const f=await setup(t);
+  await f.start();
+  await f.run('add',[0],['p','New','https://new.test','dummy-new','']);
+  assert.equal((await loadConfig()).providers.p.previous,'a');
+  await f.run('manage',[0,'停用线路']);
+  assert.equal((await loadConfig()).providers.p.previous,undefined);
+  await f.run('last',[]);
+  assert.match(f.prompts.at(-1),/没有可安全回切/);
+  assert.equal(f.registered.get('p').baseUrl,'https://new.test');
+  assert.deepEqual(f.errors,[]);
 });

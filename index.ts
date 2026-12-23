@@ -14,7 +14,7 @@ export default async function relayMenu(pi: ExtensionAPI) {
     busy = true;
     try {
       let base = await loadConfig(setLanguage);
-      await menu({ctx, config:base, active:runtime.active,
+      await menu({ctx, config:base, active:runtime.active, previous:runtime.previous,
         commit: (next, reason) => makeCommit(runtime, ctx, base, saved => {
           base = saved;
           setLanguage(saved.settings?.language);

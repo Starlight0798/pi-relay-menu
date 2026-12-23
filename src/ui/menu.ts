@@ -8,6 +8,10 @@ import { screen, type Navigation } from './navigation.ts';
 import { providerSettings } from './provider.ts';
 import { sites } from './sites.ts';
 import { backups, transfer } from './transfer.ts';
+import { check } from './check.ts';
+import { welcome } from './welcome.ts';
+import { resolveRelay } from '../core/provider.ts';
+import { sameRoute } from '../core/selection.ts';
 
 export function matches(query: string, text: string) {
   let position = 0;
@@ -82,6 +86,7 @@ function lines(m: Menu, action: keyof typeof shortcuts) {
 const tools: Record<string, (m:Menu)=>Promise<void>> = {
   sites: d => sites(d.ctx,d.config,d.active,d.commit,d),
   test: d => diagnostics(d.ctx,d.config),
+  check,
   transfer: d => transfer(d.ctx,d.config,d.commit),
   backup: d => backups(d.ctx,d.config,d.commit),
   settings, provider:providerSettings,
@@ -93,6 +98,7 @@ function management(m:Menu) {
       {label:t.editOne, hint:t.disabledHint, run:() => lines(m,'manage')},
       {label:t.site, hint:t.siteHint, run:() => screen(m,'',tools.sites)},
       {label:t.test, hint:t.testHint, run:() => screen(m,'',tools.test)},
+      {label:t.check, hint:t.checkHint, run:() => screen(m,'',tools.check)},
       {label:t.provider, hint:t.providerHint, run:() => screen(m,'',tools.provider)},
       {label:t.transfer, hint:t.transferHint, run:() => screen(m,'',tools.transfer)},
       {label:t.backup, hint:t.backupHint, run:() => screen(m,'',tools.backup)},
@@ -113,6 +119,17 @@ function providers(m:Menu, exclude?:string):Promise<void> {
   });
 }
 
+function previousLine(m: Menu, provider: string) {
+  const group = m.config.providers[provider];
+  const active = m.active.get(provider);
+  if (!group?.previous || !active || active.id !== group.current) return;
+  const current = group.relays.find(r => r.id === group.current);
+  if (!current || !sameRoute(active,resolveRelay(group,current))) return;
+  const target = group.relays.find(r => r.id === group.previous && !r.disabled);
+  const previous = m.previous?.get(provider);
+  if (target && previous && sameRoute(previous,resolveRelay(group,target))) return target;
+}
+
 export async function menu(input: Menu, command:string) {
   const nav: Navigation = {ctx:input.ctx, snapshot:input.config, closed:false, path:[]};
   const m: Menu = {...input, nav, config:structuredClone(input.config), async commit(next,reason) {
@@ -120,6 +137,19 @@ export async function menu(input: Menu, command:string) {
     nav.snapshot = input.snapshot?.() ?? structuredClone(next);
   }};
   const action = command.toLowerCase();
+  if (action === 'last') {
+    const provider = m.ctx.model?.provider;
+    const relay = provider && previousLine(m,provider);
+    if (!provider || !relay) return m.ctx.ui.notify(t.noLast,'warning');
+    return activate(m,{provider,relay});
+  }
+  if (!command && !Object.values(m.config.providers).some(group => group.relays.length)) {
+    if (!await welcome(m,chooseLanguage) || nav.closed) return;
+    const providers = nav.snapshot.providers;
+    const current = m.ctx.model?.provider;
+    return home(m, current && providers[current]?.relays.length ? current :
+      Object.keys(providers).find(p => providers[p].relays.length) ?? current ?? 'openai');
+  }
   if (Object.hasOwn(shortcuts,action)) return lines(m,action as keyof typeof shortcuts);
   if (Object.hasOwn(tools,action)) return screen(m,'',tools[action]);
   if (action==='language') return screen(m,'',async d => {
@@ -145,8 +175,8 @@ function home(parent: Menu, provider: string, browsing=false):Promise<void> {
       Number(b.id===current)-Number(a.id===current) || Number(!!b.favorite)-Number(!!a.favorite) ||
       (sort==='name'?a.name.localeCompare(b.name):sort==='original'?0:(b.lastUsed??0)-(a.lastUsed??0)));
     const rows=choices.map((relay,i)=>{
-      const suffix=latencies.get(`${provider}:${relay.id}`);
-      return `${i+1}. ${label({provider,relay},active)}${suffix?' · '+suffix:''}`;
+      const availability = latencies.get(`${provider}:${relay.id}`);
+      return `${i+1}. ${label({provider,relay},active,availability)}`;
     });
     const search = query ? t.clearSearch : t.search;
     const browse = `${t.browse}  ›`;
@@ -154,6 +184,9 @@ function home(parent: Menu, provider: string, browsing=false):Promise<void> {
     const manageSettings = `${t.manage}  ›`;
     const actions = [create,manageSettings];
     if (!browsing) actions.unshift(browse);
+    const prior = previousLine(m,provider);
+    const last = prior && fmt(t.last,prior.name,prior.baseUrl);
+    if (last) actions.unshift(last);
     if (ctx.mode!=='tui') actions.unshift(search);
     if (m.home) {
       m.home.lines = rows.length;
@@ -165,6 +198,7 @@ function home(parent: Menu, provider: string, browsing=false):Promise<void> {
     const relay=choices[rows.indexOf(selected)];
     if (relay && m.home?.manage) return lineScreen(m,{provider,relay},t.actions,manage);
     if (relay) return activate(m,{provider,relay});
+    if (selected===last && prior) return activate(m,{provider,relay:prior});
     if (selected===create) return add(m,provider);
     if (selected===browse) return providers(m,provider);
     if (selected===manageSettings) return management(m);

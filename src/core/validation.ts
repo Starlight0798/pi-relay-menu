@@ -16,9 +16,11 @@ function text(s: unknown): s is string {
   return typeof s === 'string' && !!s.trim() && !/[\x00-\x1f\x7f-\x9f]/.test(s);
 }
 
+// Only numeric positions and static messages may cross the storage error boundary.
+export class InvalidRelayUrl extends Error {}
 export function validateConfig(value: unknown): RelayConfig {
   if (!isObject(value) || (value.version !== 1 && value.version !== undefined) || !isObject(value.providers)) throw new Error(t.needsV1Providers);
-  for (const [provider, group] of Object.entries(value.providers)) {
+  for (const [index,[provider, group]] of Object.entries(value.providers).entries()) {
     if (!text(provider) || provider in Object.prototype || !isObject(group) || !Array.isArray(group.relays)) throw new Error(t.invalidProviderOrRelays);
     validateProvider(provider, group);
     const ids = new Set<string>();
@@ -27,12 +29,16 @@ export function validateConfig(value: unknown): RelayConfig {
         (r.note !== undefined && r.note !== '' && !text(r.note)) || (r.api !== undefined && !text(r.api)) ||
         [r.favorite,r.disabled].some(v=>v !== undefined && typeof v !== 'boolean') ||
         (r.lastUsed !== undefined && !Number.isSafeInteger(r.lastUsed))) throw new Error(`${provider}${t.separator}${t.invalidRelayConfig}`);
-      checkUrl(r.baseUrl);
+      try { checkUrl(r.baseUrl); } catch {
+        throw new InvalidRelayUrl(fmt(t.invalidUrlAt,index+1,ids.size+1));
+      }
       validateOverrides(r);
       if (ids.has(r.id)) throw new Error(`${provider}${t.separator}${t.duplicateRelayId}`);
       ids.add(r.id);
     }
     if (group.current !== undefined && !group.relays.some(r=>r.id === group.current && !r.disabled)) throw new Error(`${provider}${t.separator}${t.selectedRelayMissing}`);
+    if (group.previous !== undefined && (!group.current || group.previous === group.current ||
+        !group.relays.some(r => r.id === group.previous && !r.disabled))) throw new Error(`${provider}${t.separator}${t.invalidPrevious}`);
   }
   const s = value.settings;
   if (s !== undefined && (!isObject(s) || (s.language !== undefined && s.language !== 'zh-CN' && s.language !== 'en') || (s.hideStatus !== undefined && typeof s.hideStatus !== 'boolean') ||

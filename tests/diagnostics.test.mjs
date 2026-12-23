@@ -65,7 +65,7 @@ async function setup(t) {
 
 test("read-only labels, cancellation, key and independent cost consent never initiate a connection", async t => {
   const f = await setup(t);
-  assert.equal((await latencyLabels(f.config)).size, 0);
+  assert.deepEqual([...(await latencyLabels(f.config))], [["p:a", "未测试"]]);
   await diagnostics(f.context([]), f.config);
   await diagnostics(f.context(["鉴权"], [false]), f.config);
   await diagnostics(f.context(["最小模型"], [true, false]), f.config);
@@ -87,14 +87,16 @@ test("network opens TCP without HTTP or keys; private cache expires and invalida
   for (const patch of [{ apiKey: "new" }, { headers: {} }, { disabled: true }, { baseUrl: "http://127.0.0.1" }, { api: "other" }, { modelMap: {} }]) {
     const copy = structuredClone(f.config);
     Object.assign(copy.providers.p.relays[0], patch);
-    assert.equal((await latencyLabels(copy)).size, 0);
+    assert.deepEqual([...(await latencyLabels(copy))], patch.disabled ? [] : [["p:a", "未测试"]]);
   }
   const data = JSON.parse(raw);
   Object.values(data)[0].at -= 3600000;
   await writeFile(f.cache, JSON.stringify(data));
-  assert.equal((await latencyLabels(f.config)).size, 0);
+  assert.equal((await latencyLabels(f.config)).get("p:a"), "未测试");
   await writeFile(f.cache, "{");
-  assert.equal((await latencyLabels(f.config)).size, 0);
+  let warnings = 0;
+  assert.equal((await latencyLabels(f.config, () => warnings++)).get("p:a"), "未测试");
+  assert.equal(warnings, 1);
   assert.equal(f.connections, 1);
 });
 
@@ -144,7 +146,10 @@ test("batch selected scope excludes disabled and unrelated targets, no implicit 
   await diagnostics(f.context([]), f.config, "p", "missing");
   await diagnostics(f.context([]), f.config, "p", "d");
   await diagnostics(f.context(["鉴权", "批量选择", "1.", "3.", "完成"], [true]), f.config, "p");
-  assert.deepEqual([...(await latencyLabels(f.config)).keys()], ["p:a", "p:c"]);
+  const labels = await latencyLabels(f.config);
+  assert.deepEqual([...labels.keys()], ["p:a", "p:b", "p:c", "other:a"]);
+  for (const key of ["p:a", "p:c"]) assert.match(labels.get(key), /^模型列表 \d+ms$/);
+  for (const key of ["p:b", "other:a"]) assert.equal(labels.get(key), "未测试");
   assert.equal(f.requests.length, 2);
   await diagnostics(f.context(["鉴权", "全部"], [true]), f.config, "p");
   assert.equal(f.requests.length, 5);
@@ -165,7 +170,7 @@ test("unsupported is not a failed key; no redirect, server content or secrets in
   assert.match(await label(), /不支持/);
   delete f.relay.headers.Host;
   assert.equal(f.connections, 0);
-  for (const [code, pattern] of [[302, /重定向/], [401, /权限/], [404, /不支持模型列表/], [429, /限流/], [500, /服务端/], [200, /格式异常/]]) {
+  for (const [code, pattern] of [[302, /重定向/], [401, /权限/], [404, /不支持或路径错误/], [429, /限流/], [500, /服务端/], [200, /格式异常/]]) {
     f.reply = res => res.writeHead(code, { Location: "/redirect-target" }).end(`echo: ${key} ${secret}`);
     await diagnostics(f.context(["鉴权"], [true]), f.config);
     assert.match(await label(), pattern);

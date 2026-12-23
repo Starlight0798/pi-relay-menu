@@ -19,6 +19,7 @@ export const coreText = messages({
   configReadFailed: '配置读取失败：{0}',
 
   invalidConfig: '中转站配置无效，请检查线路、modelMap 和插件设置',
+  invalidUrlAt: '第 {0} 个渠道的第 {1} 条线路：Base URL 无效。请使用完整的 HTTP(S) 地址，不含凭据、空白、反斜杠、查询参数或片段。',
   unsafeRead: '无法安全读取中转站配置或备份',
   invalidJson: '中转站配置或备份不是合法 JSON',
   cannotCreateDir: '无法创建中转站配置目录',
@@ -43,6 +44,7 @@ export const coreText = messages({
   invalidRelayConfig: '线路配置或 modelMap 无效',
   duplicateRelayId: '线路 ID 重复',
   selectedRelayMissing: '选中线路不存在或已停用',
+  invalidPrevious: '回切记录必须指向另一条启用的线路',
   invalidSettings: '插件设置无效',
   invalidDefaults: 'defaults 仅支持 api、headers、compat',
   modelsNonEmpty: 'models 必须为非空数组，请移除空的 models',
@@ -72,6 +74,7 @@ export const coreText = messages({
   configReadFailed: 'Failed to read configuration: {0}',
 
   invalidConfig: 'Invalid relay configuration; check relays, modelMap, and plugin settings',
+  invalidUrlAt: 'Provider #{0}, relay #{1}: invalid base URL. Use a full HTTP(S) URL without credentials, whitespace, backslashes, query or fragment.',
   unsafeRead: 'Unable to safely read relay configuration or backup',
   invalidJson: 'Relay configuration or backup is not valid JSON',
   cannotCreateDir: 'Unable to create the relay configuration directory',
@@ -96,6 +99,7 @@ export const coreText = messages({
   invalidRelayConfig: 'Invalid relay configuration or modelMap',
   duplicateRelayId: 'Duplicate relay ID',
   selectedRelayMissing: 'Selected relay does not exist or is disabled',
+  invalidPrevious: 'Previous relay must refer to another enabled relay',
   invalidSettings: 'Invalid plugin settings',
   invalidDefaults: 'defaults only supports api, headers, and compat',
   modelsNonEmpty: 'models must be a non-empty array; remove the empty models field',

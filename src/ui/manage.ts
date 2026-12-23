@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Relay } from '../core/types.ts';
 import { checkUrl } from '../core/validation.ts';
+import { selectRelay, forgetRelay } from '../core/selection.ts';
 import { diagnostics } from '../diagnostics/index.ts';
 import { fmt } from '../i18n/index.ts';
 import { profileText as t } from '../i18n/profiles.ts';
@@ -32,10 +33,7 @@ export async function add(m: Menu, preferred?: string) {
   const actions = [t.saveSwitch, t.saveOnly];
   const choice = await ui.select(`${fmt(t.addRelay,provider,name)}\n${baseUrl}${hint}`, actions);
   if (!choice) return;
-  if (choice === actions[0]) {
-    group.current=relay.id;
-    relay.lastUsed=Date.now();
-  }
+  if (choice === actions[0]) selectRelay(group,relay,m.active.get(provider));
   await commit(config);
   if (choice === actions[0]) close(m);
   ui.notify(fmt(t.added,name),'info');
@@ -78,7 +76,7 @@ export async function remove({ctx,config,active,commit}:Menu, {provider,relay:r}
   const live=active.get(provider)?.id===r.id;
   const note=live || g.current===r.id ? `\n${t.restoreWarning}` : '';
   if (!await ctx.ui.confirm(disable?t.confirmDisable:t.confirmDelete,`${provider} / ${r.name}\n${r.baseUrl}${note}`)) return;
-  if (g.current===r.id) delete g.current;
+  forgetRelay(g,r.id);
   if (disable) r.disabled=true;
   else g.relays=g.relays.filter(item=>item.id!==r.id);
   if (!g.relays.length && !g.defaults && !g.models) delete config.providers[provider];

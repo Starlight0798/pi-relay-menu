@@ -6,10 +6,12 @@ import { menuText } from '../src/i18n/menu.ts';
 import { profileText } from '../src/i18n/profiles.ts';
 import { diagnosticText } from '../src/i18n/diagnostics.ts';
 import { transferText } from '../src/i18n/transfer.ts';
+import { checkText } from '../src/i18n/check.ts';
+import { welcomeText } from '../src/i18n/welcome.ts';
 
 test('English catalogs retain all placeholders and have no untranslated Chinese strings', t => {
   t.after(() => setLanguage());
-  for (const catalog of [coreText,menuText,profileText,diagnosticText,transferText]) {
+  for (const catalog of [coreText,menuText,profileText,diagnosticText,transferText,checkText,welcomeText]) {
     setLanguage('zh-CN');
     const zh = {...catalog};
     setLanguage('en');

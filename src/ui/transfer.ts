@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { Relay, RelayConfig, Commit } from '../core/types.ts';
-import { createBackup, listBackups, readBackup } from '../core/storage.ts';
+import { agentDir, createBackup, listBackups, readBackup } from '../core/storage.ts';
 import { checkUrl } from '../core/validation.ts';
 import { planImport, restoreConfig, subset, writeExport } from '../core/transfer.ts';
 import { fmt, language } from '../i18n/index.ts';
@@ -90,17 +90,22 @@ async function chooseSubset(ctx: ExtensionContext, config: RelayConfig) {
   }
 }
 
-export async function transfer(ctx: ExtensionContext, config: RelayConfig, commit: Commit): Promise<void> {
+export async function transfer(ctx: ExtensionContext, config: RelayConfig, commit: Commit, shortcut?: 'models' | 'importFile'): Promise<void> {
   const actions = ['importFile', 'paste', 'full', 'partial', 'masked'] as const;
-  const options = actions.map(key => t[key]);
-  const choice = await ctx.ui.select(t.transfer, options);
-  if (!choice) return;
-  const action = actions[options.indexOf(choice)];
-  if (action === 'importFile' || action === 'paste') {
+  let action: typeof actions[number] | 'models' | undefined = shortcut;
+  if (!action) {
+    const options = actions.map(key => t[key]);
+    const choice = await ctx.ui.select(t.transfer, options);
+    if (!choice) return;
+    action = actions[options.indexOf(choice)];
+  }
+  if (action === 'models' || action === 'importFile' || action === 'paste') {
     let next: RelayConfig | undefined;
     try {
       let text: string;
-      if (action === 'importFile') {
+      if (action === 'models') {
+        text = await readFile(resolve(agentDir(), 'models.json'), 'utf8');
+      } else if (action === 'importFile') {
         const path = (await ctx.ui.input(t.importPath))?.trim();
         if (!path) return;
         text = await readFile(resolve(ctx.cwd, path), 'utf8');

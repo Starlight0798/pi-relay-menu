@@ -8,7 +8,7 @@ import { isDeepStrictEqual as equal } from "node:util";
 import { coreText as t } from '../i18n/core.ts';
 import type { Language } from '../i18n/index.ts';
 import type { RelayConfig } from "./types.ts";
-import { validateConfig } from "./validation.ts";
+import { InvalidRelayUrl, validateConfig } from './validation.ts';
 
 const BACKUP_NAME = /^\d{16}-(?:manual|edit|remove|delete|restore|import|change)\.json$/;
 const KEEP = 10;
@@ -25,7 +25,8 @@ export function configPath(): string {
 function checked(value: unknown): RelayConfig {
   try {
     return validateConfig(value);
-  } catch {
+  } catch (error) {
+    if (error instanceof InvalidRelayUrl) throw error;
     throw new Error(t.invalidConfig);
   }
 }
@@ -196,7 +197,9 @@ function mergeGroup(base: Group | undefined, next: Group | undefined, latest: Gr
   if (!next || !latest || equal(base, next) || equal(base, latest) || equal(next, latest)) {
     return mergeValue(base, next, latest);
   }
-  const current = mergeValue(base?.current, next.current, latest.current);
+  // Merge the selection and its history atomically, never across two sessions.
+  const selection = (g?: Group) => ({ current:g?.current, previous:g?.previous });
+  const {current, previous} = mergeValue(selection(base), selection(next), selection(latest));
   const byId = (group?: Group) => new Map(group?.relays.map((relay) => [relay.id, relay]));
   const merged = mergeMap(byId(base), byId(next), byId(latest));
   if (current !== undefined && (!merged.has(current) || merged.get(current)?.disabled)) conflict();
@@ -209,6 +212,9 @@ function mergeGroup(base: Group | undefined, next: Group | undefined, latest: Gr
   else result.models = models;
   if (current === undefined) delete result.current;
   else result.current = current;
+  if (previous === undefined) delete result.previous;
+  else if (!merged.has(previous) || merged.get(previous)?.disabled) conflict();
+  else result.previous = previous;
   return result;
 }
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.0
+
+- Toggle between the last two relays per provider with `/relay last` or the home menu. History survives restarts.
+- Show recent manual diagnostics by scope and failure reason. No background probes.
+- Guide first-time users through adding or importing relays, with bilingual help.
+- Add read-only `/relay check` for duplicates, endpoint variants, mapping issues, HTTP and credential precedence.
+
 ## v0.4.0
 
 - 默认简体中文；通过 `/relay language` 或「管理线路与设置 → 界面语言 / Language」切换英文，选择持久保存在 `settings.language`，无需迁移旧配置。

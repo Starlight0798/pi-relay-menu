@@ -1,5 +1,6 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { Relay, RelayConfig, Commit } from '../core/types.ts';
+import { selectRelay, forgetRelay } from '../core/selection.ts';
 import { diagnostics } from '../diagnostics/index.ts';
 import { fmt } from '../i18n/index.ts';
 import { transferText as t } from '../i18n/transfer.ts';
@@ -72,7 +73,7 @@ async function switchLines(ctx: ExtensionContext, lines: Line[]): Promise<Line[]
 function siteConfig(config: RelayConfig, lines: Line[]): RelayConfig {
   const providers = Object.fromEntries([...byProvider(lines)].map(([provider, group]) => {
     const current = group.find(line => line.current)?.relay.id;
-    const { current: _saved, ...rest } = config.providers[provider];
+    const { current: _saved, previous: _previous, ...rest } = config.providers[provider];
     return [provider, { ...rest, relays: group.map(line => line.relay), ...(current && { current }) }];
   }));
   return { ...config, providers };
@@ -145,8 +146,7 @@ export async function sites(ctx: ExtensionContext, config: RelayConfig, active: 
   switch (action) {
     case 'switchRelays': {
       update = ({ provider, relay }) => {
-        config.providers[provider].current = relay.id;
-        relay.lastUsed = now;
+        selectRelay(config.providers[provider], relay, active.get(provider), now);
       };
       details.push(t.switchWarning);
       break;
@@ -191,9 +191,9 @@ export async function sites(ctx: ExtensionContext, config: RelayConfig, active: 
     case 'delete':
       if (selected.some(line => line.current)) details.push(t.clearSelections);
       if (selected.some(line => line.active)) details.push(t.clearOverrides);
-      update = ({ provider, relay, current }) => {
+      update = ({ provider, relay }) => {
         const profiles = config.providers[provider];
-        if (current) delete profiles.current;
+        forgetRelay(profiles, relay.id);
         if (action === 'disable') relay.disabled = true;
         else {
           profiles.relays = profiles.relays.filter(item => item !== relay);

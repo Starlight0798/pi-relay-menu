@@ -33,17 +33,21 @@ Your choice is saved in the same `relay-profiles.json` file. The optional `setti
 
 ## Quick start
 
+With no relays configured, `/relay` opens a welcome screen. Add your first relay, import from Pi’s `models.json` or an existing profiles file, read quick help, or change languages. Imports require preview and confirmation and never switch relays. Once a relay exists, `/relay` opens the list directly.
+
 1. Open **`/relay` → Add relay**. Enter an existing Pi provider such as `openai`, a relay name, the base URL, and a plain-text API key. You can also specify the API protocol. Choose whether to switch to the new relay immediately. For a brand-new provider, save without switching, then [configure its models](#manage-a-provider-in-one-file) first.
 2. Run **`/relay`** and select a relay to switch to it. The current session’s active relay appears first, followed by favorites. By default, the rest are sorted by most recent use. Fuzzy search matches names, domains, and notes. Disabled relays appear only in management menus.
 3. When you change models with **`/model`**, the status bar follows the selected provider. It shows the active relay and any configured model alias, or nothing if no override applies. You can turn this display off in settings.
 
 ### Terminal menu
 
-The home screen lists available relays for the current provider (for example, `openai`), followed by three actions:
+The home screen lists enabled relays for the current provider (for example, `openai`). When history is available, press **Tab** and **Enter** on **Switch back**, or run **`/relay last`**. After switching from A to B, successive calls select A, then B. History is independent per provider and survives restarts. It is not inferred from old sort order. Removing or disabling either relay clears the pair. If another session changes the selection or destination settings, choose a relay manually.
+
+Other actions:
 
 - **Browse other providers** — Choose a provider, then a relay. Browsing alone does not change your configuration or switch the chat model.
 - **Add relay** — The provider you’re browsing is filled in for you. You can enter a new provider name instead.
-- **Manage relays & settings** — Edit individual relays, make bulk changes by site, run diagnostics, configure provider defaults and models, import or export data, manage backups, and customize the menus, language, and status bar. You can manage all providers here, not just the one on the home screen.
+- **Manage relays & settings** — Edit individual relays, make bulk changes by site, run diagnostics, check configuration, configure provider defaults and models, import or export data, manage backups, and customize the menus, language, and status bar. You can manage all providers here, not just the one on the home screen.
 
 #### Keyboard controls
 
@@ -58,6 +62,7 @@ The home screen lists available relays for the current provider (for example, `o
 | Action | Command | What it does |
 |---|---|---|
 | Switch relays | `/relay openai` | Open the relay list for a specific provider without changing the selected model. |
+| Switch back | `/relay last` | Toggle the last two relays for the selected model’s provider. |
 | Manage a relay | `/relay manage` | Mark favorites, add notes, duplicate, enable, disable, edit, or delete. Numbers distinguish entries with the same name. |
 | Add, edit, or remove | `/relay add`, `/relay edit`, `/relay remove` | Edit one field at a time. The old key is never displayed. Leave the key blank to keep it, or press Esc to cancel. |
 | Map models or configure the protocol | `/relay map`, `/relay advanced` | Set [model aliases](#map-model-ids-by-site) or [site-specific overrides](#configure-headers-and-compatibility-by-site). |
@@ -65,6 +70,7 @@ The home screen lists available relays for the current provider (for example, `o
 | Browse other providers | `/relay overview` | List all providers, including the current one. |
 | Manage sites in bulk | `/relay sites` | Select relays across providers to switch, update keys or URLs, edit notes, manage favorites, enable, disable, delete, or run diagnostics. |
 | Test relays | `/relay test` | Test one, several, or all enabled relays. No request is sent by default. |
+| Check configuration | `/relay check` | Run a read-only offline check, including disabled relays. |
 | Import or export | `/relay transfer` | Import from a file or pasted text. Export a full, partial, or redacted configuration. |
 | Back up or restore | `/relay backup` | Create a manual backup, inspect snapshots, or restore one. |
 | Adjust settings | `/relay settings` | Change the language, status bar, sort order, or diagnostic timeout (1–60 seconds). |
@@ -76,7 +82,13 @@ Switches and edits affect the current session and the configuration on disk. Oth
 
 ## Diagnostics and data migration
 
+### Check configuration
+
+**Manage relays & settings → Check configuration** distinguishes duplicate relays from variants sharing the same endpoint within a provider. It flags plain HTTP, credential precedence, shared alias targets and mappings inconsistent with custom model lists. Findings are advisory: a model without a mapping can still use its original ID. No requests, writes or automatic fixes. If an invalid URL blocks loading, use the reported provider and relay positions to locate it in the file.
+
 ### Test a relay
+
+Home shows cached manual tests only. **Network 23ms** means connectivity, **Model list 86ms** means the list endpoint worked, and **Model** refers only to the tested model. Newer failures show their cause; network success cannot mask a failed model request. After 15 minutes or a change of key, URL or effective headers, the label reads **Untested**. There are no background probes.
 
 - **Network checks** connect directly to the target to check DNS, TCP, and, for HTTPS, TLS. They do not send an API key.
 - **Model list checks** ask for confirmation before sending the key. A site that lacks a model list endpoint may still serve the model.

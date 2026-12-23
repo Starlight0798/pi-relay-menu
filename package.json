@@ -1,6 +1,6 @@
 {
   "name": "pi-relay-menu",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A cross-platform Pi extension for switching named API relay profiles.",
   "type": "module",
   "license": "MIT",

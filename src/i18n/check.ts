@@ -1,0 +1,31 @@
+import { messages } from './index.ts';
+
+export const checkText = messages({
+  title:'离线配置检查 · {0} 个渠道 · {1} 条线路（含停用）· {2} 条提示',
+  empty:'暂无渠道配置，请先添加线路。', clean:'未发现配置问题。',
+  disabled:'（停用）',
+  invalid:'Base URL 无效：请使用完整的 HTTP(S) 地址，不含凭据、空白、反斜杠、查询参数或片段。',
+  http:'HTTP 明文传输：请确认站点支持 HTTPS 并修改地址。',
+  duplicate:'与 {0} 的端点及生效配置重复。请核对是否需要保留两条线路。',
+  variant:'与 {0} 共用端点，但生效配置不同。请确认是否有意保留不同版本。',
+  target:'{0} 都映射到 {1}。请在模型映射中确认是否有意共用目标。',
+  stale:'映射来源 {0} 不在自定义模型列表中。请核对模型 ID 或移除过期映射。',
+  unmapped:'自定义模型 {0} 未作为映射来源，仍可直接使用原 ID。请确认站点支持这些 ID。',
+  inactive:'自定义模型 {0} 所属渠道没有启用的线路。如需使用中转，请添加或启用线路。',
+  auth:'Pi 凭据优先于线路凭据。切换前请检查 --api-key 或 auth.json。',
+  unavailable:'无法检查凭据优先级，请手动核对 --api-key 和 auth.json。',
+}, {
+  title:'Offline config check · {0} providers · {1} relays (including disabled) · {2} findings',
+  empty:'No providers configured. Add a relay first.', clean:'No configuration issues found.',
+  disabled:' (disabled)',
+  invalid:'Invalid base URL: use a full HTTP(S) URL without credentials, whitespace, backslashes, query or fragment.',
+  http:'HTTP sends data in cleartext. Check that the site supports HTTPS and update the URL.',
+  duplicate:'Duplicate endpoint and effective settings with {0}. Check whether you need both relays.',
+  variant:'Shared endpoint with {0}, but settings differ. Verify that these variants are intentional.',
+  target:'{0} map to the same target {1}. Check whether these aliases are intentional in Model mapping.',
+  stale:'Mapping source {0} is absent from the custom model list. Check the ID or remove the stale mapping.',
+  unmapped:'Custom models without explicit source mappings: {0}. They can still be used directly. Verify the site accepts the original IDs.',
+  inactive:'No enabled relay for custom models: {0}. Add or enable a relay if needed.',
+  auth:'Pi credentials take precedence over relay credentials. Check --api-key or auth.json before switching.',
+  unavailable:'Cannot check credential precedence. Review --api-key and auth.json manually.',
+});

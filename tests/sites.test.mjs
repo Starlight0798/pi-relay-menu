@@ -93,6 +93,7 @@ test('switch selected providers once, choose one enabled variant and timestamp o
   assert.ok(used >= start && used <= Date.now());
   const expected = fixture();
   expected.providers.alpha.current = 'b';
+  expected.providers.alpha.previous = 'a'; // This session is on a, not the disk selection.
   expected.providers.alpha.relays[1].lastUsed = used;
   expected.providers.beta.relays[0].lastUsed = used;
   assert.equal(beta.current, 'a');

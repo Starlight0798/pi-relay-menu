@@ -29,6 +29,7 @@ export type CustomModel = {
 };
 export type ProviderProfiles = {
   current?: string;
+  previous?: string;
   relays: Relay[];
   defaults?: ProviderDefaults;
   models?: CustomModel[];

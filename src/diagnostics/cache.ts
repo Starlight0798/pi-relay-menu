@@ -25,6 +25,11 @@ function fingerprint({ provider, relay }: Target, config: RelayConfig) {
   ])).digest("hex");
 }
 
+function remember(entries: Map<string, Result>, hash: string, { mode, outcome, ms, at }: Result) {
+  const key = `${hash}:${mode}`;
+  if ((entries.get(key)?.at ?? 0) <= at) entries.set(key, { mode, outcome, ms, at });
+}
+
 async function recent(): Promise<Map<string, Result>> {
   const entries = new Map<string, Result>();
   let file;
@@ -41,13 +46,16 @@ async function recent(): Promise<Map<string, Result>> {
     const now = Date.now();
     // The caller may have passed only one site's providers; retain other recent results.
     for (const [key, value] of Object.entries(data ?? {})) {
-      if (!/^[a-f0-9]{64}$/.test(key) || !value || typeof value !== "object") continue;
+      if (!value || typeof value !== "object") continue;
       const { mode, outcome, ms, at } = value as Partial<Result>;
+      // Older caches have one bare fingerprint per relay. Read it as its recorded mode.
+      const hash = key.slice(0, 64);
       if (typeof mode === "string" && Object.hasOwn(modes, mode) &&
+          /^[a-f0-9]{64}$/.test(hash) && (key === hash || key === `${hash}:${mode}`) &&
           typeof outcome === "string" && Object.hasOwn(outcomes, outcome) &&
           typeof ms === "number" && Number.isSafeInteger(ms) && ms >= 0 &&
           typeof at === "number" && Number.isSafeInteger(at) && at <= now && now - at < ttl) {
-        entries.set(key, { mode, outcome, ms, at });
+        remember(entries, hash, { mode, outcome, ms, at });
       }
     }
     return entries;
@@ -65,8 +73,7 @@ export async function saveResults(config: RelayConfig, results: Map<Target, Resu
     entries = new Map<string, Result>(); // Replace malformed cache with fresh measurements only.
   }
   for (const [target, result] of results) {
-    const key = fingerprint(target, config);
-    if ((entries.get(key)?.at ?? 0) <= result.at) entries.set(key, result);
+    remember(entries, fingerprint(target, config), result);
   }
   await mkdir(agentDir(), { recursive: true, mode: 0o700 });
   const destination = path();
@@ -84,17 +91,40 @@ export async function saveResults(config: RelayConfig, results: Map<Target, Resu
   }
 }
 
+function availability(entries: Map<string, Result>, hash: string): string {
+  // A weaker success cannot clear a stronger failure. A newer failure, however,
+  // should not be hidden behind a previously successful probe.
+  let best: Result | undefined;
+  let latestSuccess = 0;
+  for (const mode of ["model", "auth", "network"] as const) {
+    const result = entries.get(`${hash}:${mode}`);
+    if (!result) continue;
+    if (result.outcome === "ok") {
+      best ??= result;
+      latestSuccess = Math.max(latestSuccess, result.at);
+    } else if (result.at > latestSuccess) {
+      best = result;
+      break;
+    }
+  }
+  if (!best) return t.untested;
+  const { mode, outcome, ms } = best;
+  const scope = mode === "model" ? t.shortModel : modes[mode];
+  if (outcome === "ok") return `${scope} ${ms}ms`;
+  const short: Partial<Record<Result["outcome"], string>> = {
+    credentials: t.shortCredentials, list: t.shortList, limited: t.shortLimited,
+    invalid: t.shortInvalid, tls: t.shortTls,
+    denied: t.shortDenied,
+  };
+  return `${scope} ${short[outcome] ?? outcomes[outcome]}`;
+}
+
 export async function latencyLabels(config: RelayConfig, warn?: () => void): Promise<Map<string, string>> {
   const labels = new Map<string, string>();
   // Optional display data only: unreadable cache cannot prevent relay selection or trigger a probe.
-  const entries = await recent().catch(() => { warn?.(); return undefined; });
-  if (!entries) return labels;
+  const entries = await recent().catch(() => { warn?.(); return new Map<string, Result>(); });
   for (const target of targets(config)) {
-    const result = entries.get(fingerprint(target, config));
-    if (!result) continue;
-    const { mode, outcome, ms } = result;
-    const label = outcome === "ok" ? `${ms}ms` : outcomes[outcome];
-    labels.set(`${target.provider}:${target.relay.id}`, `${modes[mode]} ${label}`);
+    labels.set(`${target.provider}:${target.relay.id}`, availability(entries, fingerprint(target, config)));
   }
   return labels;
 }

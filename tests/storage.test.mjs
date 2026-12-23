@@ -79,6 +79,23 @@ test('stale edits merge by provider, relay, selection and setting; backup preced
   assert.equal((await listBackups()).length, 1);
 });
 
+test('concurrent selection and history are one unit, not mixed across sessions', async () => {
+  const base = await transact(empty, snapshot(), undefined, apply);
+  const other = snapshot();
+  other.providers.openai.current = 'b';
+  other.providers.openai.previous = 'a';
+  await transact(base, other, undefined, apply);
+  const stale = snapshot();
+  stale.providers.openai.previous = 'c';
+  await assert.rejects(transact(base, stale, undefined, apply));
+  const favorite = snapshot();
+  favorite.providers.openai.relays[2].favorite = true;
+  const saved = await transact(base, favorite, undefined, apply);
+  assert.equal(saved.providers.openai.current,'b');
+  assert.equal(saved.providers.openai.previous,'a');
+  assert.equal(saved.providers.openai.relays[2].favorite,true);
+});
+
 test('overlapping changes and invalid snapshots fail before backup or apply', async () => {
   const base = await transact(empty, snapshot(), undefined, apply);
   const latest = snapshot();

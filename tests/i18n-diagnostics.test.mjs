@@ -74,7 +74,7 @@ test('existing success and error cache entries follow the current language witho
   const zh = ['网络 17ms', '模型列表 鉴权或权限失败'];
   assert.deepEqual(await labels(), zh);
   setLanguage('en');
-  assert.deepEqual(await labels(), ['Network 17ms', 'Model list Authentication or authorization failed']);
+  assert.deepEqual(await labels(), ['Network 17ms', 'Model list Auth denied']);
   setLanguage('zh-CN');
   assert.deepEqual(await labels(), zh);
   assert.equal(await readFile(cache, 'utf8'), raw);

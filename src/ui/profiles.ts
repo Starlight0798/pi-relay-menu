@@ -1,18 +1,19 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { Relay, RelayConfig, Commit } from '../core/types.ts';
 import { resolveRelay } from '../core/provider.ts';
+import { selectRelay } from '../core/selection.ts';
 import { validateOverrides } from '../core/validation.ts';
 import { fmt } from '../i18n/index.ts';
 import { profileText as t } from '../i18n/profiles.ts';
 import { close, type Navigation } from './navigation.ts';
 import type { HomeActions } from './picker.ts';
 
-export type Menu = { ctx: ExtensionContext; config: RelayConfig; active: Map<string, Relay>; commit: Commit; nav?: Navigation; home?: HomeActions; snapshot?: () => RelayConfig };
+export type Menu = { ctx: ExtensionContext; config: RelayConfig; active: Map<string, Relay>; previous?: ReadonlyMap<string, Relay>; commit: Commit; nav?: Navigation; home?: HomeActions; snapshot?: () => RelayConfig };
 export type Choice = { provider: string; relay: Relay };
 
-export function label({provider,relay:r}:Choice, active:Map<string,Relay>) {
-  const flags = [active.get(provider)?.id === r.id && '✓', r.favorite && '★', r.disabled && t.disabled, r.baseUrl.startsWith('http:') && '⚠ HTTP'].filter(Boolean);
-  return [...flags, r.name, `(${r.baseUrl})`, r.note].filter(Boolean).join(' ');
+export function label({provider,relay:r}:Choice, active:Map<string,Relay>, availability?:string) {
+  const flags = [active.get(provider)?.id === r.id && '✓', r.favorite && '★', r.disabled && t.disabled, /^http:/i.test(r.baseUrl) && '⚠ HTTP'].filter(Boolean);
+  return [...flags, r.name, availability && `· ${availability}`, `(${r.baseUrl})`, r.note].filter(Boolean).join(' ');
 }
 
 export async function choose(m:Menu, title:string, only?:string) {
@@ -27,8 +28,7 @@ export async function choose(m:Menu, title:string, only?:string) {
 export async function activate(m:Menu, {provider,relay}:Choice) {
   const {config,commit,ctx}=m;
   if (relay.disabled) throw new Error(t.enableFirst);
-  config.providers[provider].current=relay.id;
-  relay.lastUsed=Math.max(Date.now(), (relay.lastUsed ?? 0) + 1);
+  selectRelay(config.providers[provider],relay,m.active.get(provider));
   await commit(config);
   close(m);
   ctx.ui.notify(fmt(t.switched,provider,relay.name),'info');
