@@ -18,6 +18,7 @@ export function validateConfig(value: unknown): RelayConfig {
   if (!isObject(value) || (value.version !== 1 && value.version !== undefined) || !isObject(value.providers)) throw new Error('需要 v1 providers 配置');
   for (const [provider, group] of Object.entries(value.providers)) {
     if (!text(provider) || provider in Object.prototype || !isObject(group) || !Array.isArray(group.relays)) throw new Error('Provider 或线路列表无效');
+    validateProvider(provider, group);
     const ids = new Set<string>();
     for (const r of group.relays) {
       if (!isRelay(r) || !text(r.name) || !text(r.id) || !text(r.apiKey) || /^[!$]/.test(r.apiKey.trimStart()) ||
@@ -52,7 +53,40 @@ export function isObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-export function validateOverrides(relay: Relay) {
+function validateProvider(provider: string, group: Record<string, unknown>) {
+  const { defaults, models } = group;
+  if (defaults !== undefined) {
+    if (!isObject(defaults) || Object.keys(defaults).some(k => !['api','headers','compat'].includes(k)) ||
+        (defaults.api !== undefined && !text(defaults.api))) throw new Error(`${provider}：defaults 仅支持 api、headers、compat`);
+    validateOverrides({ name: provider, ...defaults });
+  }
+  if (models === undefined) return;
+  if (!Array.isArray(models) || !models.length) throw new Error(`${provider}：models 必须为非空数组，请移除空的 models`);
+  const allowed = ['id','name','api','input','reasoning','thinkingLevelMap','contextWindow','maxTokens','cost','compat'];
+  const ids = new Set<string>();
+  for (const model of models) {
+    if (!isObject(model) || Object.keys(model).some(k => !allowed.includes(k)) || !text(model.id) ||
+        model.id !== model.id.trim() || ids.has(model.id) || (model.name !== undefined && !text(model.name)) ||
+        (model.api === undefined ? !isObject(defaults) || !text(defaults.api) : !text(model.api))) {
+      throw new Error(`${provider}：检查模型字段、唯一 ID 和协议（defaults.api 或模型 api）`);
+    }
+    ids.add(model.id);
+    const { input, reasoning, cost, thinkingLevelMap: levels } = model;
+    const rates = ['input','output','cacheRead','cacheWrite'];
+    if ((input !== undefined && (!Array.isArray(input) || !input.includes('text') || input.some(x => x !== 'text' && x !== 'image'))) ||
+        (reasoning !== undefined && typeof reasoning !== 'boolean') ||
+        [model.contextWindow,model.maxTokens].some(n => n !== undefined && (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 1)) ||
+        (cost !== undefined && (!isObject(cost) || Object.keys(cost).length !== rates.length || rates.some(k => {
+          const n = cost[k]; return typeof n !== 'number' || !Number.isFinite(n) || n < 0;
+        }))) || (levels !== undefined && (!isObject(levels) || Object.entries(levels).some(([k,v]) =>
+          !['off','minimal','low','medium','high','xhigh','max'].includes(k) || (v !== null && !text(v)))))) {
+      throw new Error(`${provider}：模型能力、思考等级、上下文长度或价格无效`);
+    }
+    validateOverrides({ name: provider, compat: model.compat });
+  }
+}
+
+export function validateOverrides(relay: { name: string; headers?: unknown; compat?: unknown }) {
   const { headers, compat, name } = relay;
   if (headers !== undefined) {
     if (!isObject(headers)) throw new Error(`${name}: headers 必须是 JSON 对象`);

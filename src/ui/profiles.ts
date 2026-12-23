@@ -1,5 +1,6 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { Relay, RelayConfig, Commit } from '../core/types.ts';
+import { resolveRelay } from '../core/provider.ts';
 import { validateOverrides } from '../core/validation.ts';
 
 export type Menu = { ctx: ExtensionContext; config: RelayConfig; active: Map<string, Relay>; commit: Commit };
@@ -57,15 +58,16 @@ export async function advanced({ctx,config,commit}:Menu, {provider,relay}:Choice
 }
 
 export async function mapModel({ctx,config,commit}:Menu, {provider,relay}:Choice) {
-  if (ctx.modelRegistry.getAll().some(m=>m.provider===provider && (relay.api ?? m.api)?.startsWith('google-'))) {
+  const resolved = resolveRelay(config.providers[provider], relay);
+  const catalog = resolved.catalog ?? ctx.modelRegistry.getAll().filter(m => m.provider === provider)
+    .map(m => ({id: m.id, api: resolved.api ?? m.api}));
+  if (catalog.some(m => m.api?.startsWith('google-'))) {
     ctx.ui.notify('此映射仅重写请求体的 model 字段，不改 Google URL 中的模型名。','warning');
   }
   const map = new Map(Object.entries(relay.modelMap ?? {}));
   const ids = new Set(map.keys()); // Include stale mappings so they can still be removed.
   if (ctx.model?.provider === provider) ids.add(ctx.model.id);
-  for (const model of ctx.modelRegistry.getAll()) {
-    if (model.provider === provider) ids.add(model.id);
-  }
+  for (const model of catalog) ids.add(model.id);
   if (!ids.size) return ctx.ui.notify(`${provider} 没有可选模型`, "warning");
   const models = Array.from(ids, (id) => map.has(id) ? `${id} → ${map.get(id)}` : id);
   const choice = await ctx.ui.select(`${relay.name}：选择 Pi 模型`, models);

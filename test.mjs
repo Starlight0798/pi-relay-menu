@@ -289,3 +289,43 @@ test('real Pi: switching back from a special relay restores the custom provider 
   assert.equal(headers.authorization, 'Bearer normal-key');
   assert.ok(headers['x-session-affinity']);
 });
+
+test('real Pi: custom catalog at startup, alias and layered overrides without models.json', async t => {
+  const { headers, body, url } = await localRequest(t, async ({ path, baseUrl }) => {
+    const group = {
+      defaults: {
+        api: 'openai-completions', headers: { 'User-Agent': 'parent', 'X-Common': 'shared' },
+        compat: { sendSessionAffinityHeaders: true, maxTokensField: 'max_completion_tokens' },
+      },
+      models: [{ id: 'flash', reasoning: true, thinkingLevelMap: { low: 'low', medium: null },
+        contextWindow: 1000000, maxTokens: 384000, compat: { supportsStore: false } }],
+      current: 'a', relays: [{ id: 'a', name: 'A', apiKey: 'example-key', baseUrl,
+        headers: { 'user-agent': 'child' }, compat: { maxTokensField: 'max_tokens' }, modelMap: { flash: 'vendor/flash' } }],
+    };
+    await writeFile(path, JSON.stringify({ version: 1, providers: { 'sample-chat': group } }));
+    return { model: 'sample-chat/flash' };
+  });
+  assert.equal(url, '/v1/chat/completions');
+  assert.equal(headers['user-agent'], 'child');
+  assert.equal(headers['x-common'], 'shared');
+  assert.equal(headers.authorization, 'Bearer example-key');
+  assert.ok(headers['x-session-affinity']);
+  assert.equal(body.model, 'vendor/flash');
+  assert.ok(body.max_tokens > 0);
+  assert.equal(body.max_completion_tokens, undefined);
+  assert.equal(body.store, undefined);
+});
+
+test('real Pi: defaults layer retains the built-in catalog and applies before the first request', async t => {
+  const { headers, body, url } = await localRequest(t, async ({ path }) => {
+    const config = JSON.parse(await readFile(path, 'utf8'));
+    config.providers.openai.defaults = { api: 'openai-completions', headers: { 'User-Agent': 'group-ua' },
+      compat: { maxTokensField: 'max_tokens', sendSessionAffinityHeaders: true } };
+    await writeFile(path, JSON.stringify(config));
+  });
+  assert.equal(url, '/v1/chat/completions');
+  assert.equal(headers['user-agent'], 'group-ua');
+  assert.ok(headers['x-session-affinity']);
+  assert.equal(body.model, 'vendor/a');
+  assert.ok(body.max_tokens > 0);
+});

@@ -41,13 +41,15 @@ async function scope(ctx: ExtensionContext, available: Target[]) {
   }
 }
 
-async function chooseModels(ctx: ExtensionContext, selected: Target[], mode: Mode) {
+async function chooseModels(ctx: ExtensionContext, config: RelayConfig, selected: Target[], mode: Mode) {
   const models = new Map<string, Model>();
   for (const { provider, relay } of selected) {
     if (mode === "network" || (mode === "auth" && relay.api) || models.has(provider)) continue;
-    const chat = ctx.modelRegistry.getModelsOfType("chat", provider).filter(m => m.api !== "pi-virtual");
+    const group = config.providers[provider];
+    const chat: Model[] = group.models?.map(m => ({ id: m.id, api: m.api ?? group.defaults!.api! })) ??
+      ctx.modelRegistry.getModelsOfType('chat', provider).filter(m => m.api !== 'pi-virtual');
     const current = ctx.model;
-    if (current?.provider === provider && current.api !== "pi-virtual" && !chat.some(m => m.id === current.id)) chat.unshift(current);
+    if (!group.models && current?.provider === provider && current.api !== 'pi-virtual' && !chat.some(m => m.id === current.id)) chat.unshift(current);
     if (!chat.length) continue;
     const candidates = mode === "auth" ? [...new Map(chat.map(m => [m.api, m])).values()] : chat;
     let model = candidates[0];
@@ -72,9 +74,14 @@ export async function diagnostics(ctx: ExtensionContext, config: RelayConfig, pr
   if (!mode) return;
   const selected = await scope(ctx, available);
   if (!selected.length) return;
-  const models = await chooseModels(ctx, selected, mode);
+  const models = await chooseModels(ctx, config, selected, mode);
   if (!models) return;
-  const plans = selected.map(target => ({ target, plan: prepare(target.relay, mode, models.get(target.provider)) }));
+  const plans = selected.map(target => {
+    const model = models.get(target.provider);
+    const custom = target.relay.catalog?.find(m => m.id === model?.id);
+    const relay = custom ? { ...target.relay, api: custom.api, compat: custom.compat } : target.relay;
+    return { target, plan: prepare(relay, mode, model) };
+  });
   const requests = plans.filter(({ plan }) => plan.request);
   if (requests.length) {
     const details = requests.map(({ target, plan }) =>

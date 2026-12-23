@@ -1,6 +1,7 @@
 import { diagnostics, latencyLabels } from '../diagnostics/index.ts';
 import { activate, advanced, choose, label, mapModel, type Menu } from './profiles.ts';
 import { add, edit, manage, remove } from './manage.ts';
+import { providerSettings } from './provider.ts';
 import { sites } from './sites.ts';
 import { backups, transfer } from './transfer.ts';
 
@@ -63,6 +64,7 @@ export async function menu(m: Menu, command:string) {
     transfer:()=>transfer(ctx,config,commit),
     backup:()=>backups(ctx,config,commit),
     settings:()=>settings(m),
+    provider:()=>providerSettings(m),
   };
   if (Object.hasOwn(tools,action)) return tools[action]();
   if (action==='add') return add(m);
@@ -89,7 +91,7 @@ export async function menu(m: Menu, command:string) {
       const suffix=latencies.get(`${provider}:${relay.id}`);
       return `${i+1}. ${label({provider,relay},active)}${suffix?' · '+suffix:''}`;
     });
-    const actions=[query?'清除搜索':'搜索线路','+ 添加中转站','管理中转站','全部 Provider','站点管理','线路诊断','导入与导出','备份与恢复','插件设置'];
+    const actions=[query?'清除搜索':'搜索线路','+ 添加中转站','管理中转站','全部 Provider','站点管理','线路诊断','导入与导出','备份与恢复','插件设置','Provider 设置 · 默认值与自定义模型'];
     const title=`切换 ${provider} · ${choices.length}/${enabled.length} 线路 · ${enabled.filter(r=>r.favorite).length} 收藏`;
     const selected=await ctx.ui.select(title,[...rows,...actions]);
     if (!selected) return;
@@ -109,6 +111,7 @@ export async function menu(m: Menu, command:string) {
       case 6: return tools.transfer();
       case 7: return tools.backup();
       case 8: return tools.settings();
+      case 9: return tools.provider();
       default: return;
     }
   }

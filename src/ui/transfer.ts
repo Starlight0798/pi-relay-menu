@@ -7,7 +7,7 @@ import { createBackup, listBackups, readBackup } from '../core/storage.ts';
 import { checkUrl } from '../core/validation.ts';
 import { planImport, restoreConfig, subset, writeExport } from '../core/transfer.ts';
 
-const plaintext = '文件将明文保存 API Key、请求头等敏感信息。请妥善保管，不要上传或分享。';
+const plaintext = '文件将明文保存 API Key、请求头（含 Provider 默认请求头）、自定义模型等信息。请妥善保管，不要上传或分享。';
 
 async function registryUrl(ctx: ExtensionContext, provider: string) {
   const models = ctx.modelRegistry.getModelsOfType('chat', provider).filter(m => m.api !== 'pi-virtual');
@@ -28,7 +28,8 @@ async function registryUrl(ctx: ExtensionContext, provider: string) {
 }
 
 async function preview(ctx: ExtensionContext, config: RelayConfig, text: string) {
-  const { next, counts, conflicts, customModels, unsupported } = await planImport(config, text, provider => registryUrl(ctx, provider));
+  const { next, counts, conflicts, providerConflicts, newProfiles, customModels, unsupported } =
+    await planImport(config, text, provider => registryUrl(ctx, provider));
   if (conflicts.length) {
     const actions = ['跳过所有冲突', '逐项处理（仅另存，不覆盖）'];
     const action = await ctx.ui.select(`发现 ${conflicts.length} 条同名或同 ID 线路`, actions);
@@ -49,13 +50,18 @@ async function preview(ctx: ExtensionContext, config: RelayConfig, text: string)
     }
   }
   const sites = (c:RelayConfig) => new Set(Object.values(c.providers).flatMap(g=>g.relays.map(r=>new URL(r.baseUrl).origin)));
+  const inheritsHeaders = Object.entries(next.providers).some(([provider, group]) =>
+    group.defaults?.headers && group.relays.length > (config.providers[provider]?.relays.length ?? 0));
   const summary = [
-    `新增 ${sites(next).size-sites(config).size} 个站点，新增 ${counts.added} 条，跳过重复 ${counts.duplicates} 条、同名或同 ID 冲突 ${counts.conflicts} 条、无效或未授权 ${counts.skipped} 条。`,
-    '只添加线路，不覆盖已有配置，不改变当前选择。仅支持明文密钥和请求头，不解析命令或环境变量。',
-    customModels && '自定义模型及模型覆盖不会导入；仅复用 Pi 已有模型，缺少模型的 Provider 仍需在 models.json 中配置。',
+    `新增 ${sites(next).size-sites(config).size} 个站点，新增 ${counts.added} 条，跳过重复 ${counts.duplicates} 条、冲突 ${counts.conflicts} 条、无效或未授权 ${counts.skipped} 条。`,
+    providerConflicts.length > 0 && `默认配置或自定义模型与本地冲突，已整组跳过：${providerConflicts.join('、')}。`,
+    newProfiles > 0 && `将为 ${newProfiles} 个新 Provider 导入默认配置或自定义模型。`,
+    '不覆盖已有配置，不改变当前选择。仅支持明文密钥和请求头，不解析命令或环境变量。',
+    inheritsHeaders && '启用新增线路时可能向新站点发送 Provider 默认请求头，请确认站点可信。',
+    customModels && 'Pi models.json 只导入线路，不导入自定义模型及模型覆盖。缺少的模型需另行配置。',
     unsupported && '不转换 authHeader；OAuth 配置已跳过。',
   ].filter(Boolean).join('\n');
-  if (!counts.added) {
+  if (!counts.added && !newProfiles) {
     ctx.ui.notify(summary, 'warning');
     return;
   }
@@ -99,12 +105,12 @@ export async function transfer(ctx: ExtensionContext, config: RelayConfig, commi
       }
       next = await preview(ctx, config, text);
     } catch {
-      ctx.ui.notify('导入失败：请检查文件、JSON 格式、重复字段及线路配置；脱敏文件不可导入。', 'error');
+      ctx.ui.notify('导入失败：请检查文件、JSON 格式、重复字段及线路配置。仅支持明文凭据和请求头；自定义模型需设置 defaults.api 或模型 api。脱敏文件不可导入。', 'error');
       return;
     }
     if (next) {
       await commit(next, 'import');
-      ctx.ui.notify('线路已导入，当前选择未改变。', 'info');
+      ctx.ui.notify('配置已导入，当前选择未改变。', 'info');
     }
     return;
   }
@@ -147,7 +153,7 @@ export async function backups(ctx: ExtensionContext, config: RelayConfig, commit
     next = restoreConfig(await readBackup(files[labels.indexOf(choice)]));
     const groups = Object.values(next.providers);
     const total = groups.reduce((sum, g) => sum + g.relays.length, 0);
-    if (!await ctx.ui.confirm('确认恢复备份？', `${choice}\n将先备份当前配置，再以 ${groups.length} 个 Provider、${total} 条线路替换全部配置，包括设置和当前选择。生效站点和密钥可能改变。${plaintext}`)) return;
+    if (!await ctx.ui.confirm('确认恢复备份？', `${choice}\n将先备份当前配置，再以 ${groups.length} 个 Provider、${total} 条线路替换全部配置，包括默认配置、自定义模型、设置和当前选择。生效站点和密钥可能改变。${plaintext}`)) return;
   } catch {
     ctx.ui.notify('备份操作失败，请检查文件权限、配置格式及密钥或请求头中的命令和变量引用。', 'error');
     return;

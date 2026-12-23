@@ -1,6 +1,6 @@
 # pi-relay-menu
 
-在 Pi 里输入 **`/relay`**，直接选择当前 Provider 的线路，或在菜单下方管理所有站点。不改 Provider 名称，沿用 Pi 内置及 `models.json` 的模型列表。无需本地代理、常驻服务或第三方运行时依赖。
+在 Pi 里输入 **`/relay`** 切换线路，保留原有 Provider 名称和内置模型列表。自定义聊天模型、公共请求头、兼容性和线路都可以保存在同一个 `relay-profiles.json`，无需本地代理或常驻服务。
 
 ## 安装或升级
 
@@ -11,13 +11,13 @@ pi install https://github.com/Starlight0798/pi-relay-menu
 pi update https://github.com/Starlight0798/pi-relay-menu
 ```
 
-在已打开的 Pi 中执行 `/reload`。v0.2.0 是多文件扩展，如果以前只手动复制过 `index.ts`，请先移除旧的单文件副本，改用整包安装。不要同时加载两份扩展。
+在已打开的 Pi 中执行 `/reload`。从 v0.2.0 开始是多文件扩展，如果以前只手动复制过 `index.ts`，请先移除旧的单文件副本，改用整包安装。不要同时加载两份扩展。
 
 macOS、Linux 默认使用 `~/.pi/agent/relay-profiles.json`，Windows 使用 `%USERPROFILE%\.pi\agent\relay-profiles.json`。可使用 `PI_CODING_AGENT_DIR` 指定 Pi 配置目录。原有 v1 配置无需迁移。插件不修改 `models.json` 或 `auth.json`。
 
 ## 快速开始
 
-1. `/relay` → **添加中转站**。输入 Pi 已有的 Provider（如 `openai`）、线路名称、Base URL、明文 Key，可选填 API 协议。确认是否立即使用。自定义 Provider 的模型定义仍需在 Pi 中配置。
+1. `/relay` → **添加中转站**。输入 Pi 已有的 Provider（如 `openai`）、线路名称、Base URL、明文 Key，可选填 API 协议。确认是否立即使用。创建全新 Provider 时先选「否」，再按下方说明配置模型。
 2. `/relay` → 选择一条线路即可切换。列表优先显示本会话当前线路、收藏，其余默认按最近使用排序。可按名称、域名、备注模糊搜索；已停用线路仅在管理菜单中显示。
 3. `/model` 换模型时状态栏跟随当前 Provider，显示线路及已配置的模型别名；没有匹配的覆盖时不显示。可在插件设置关闭。
 
@@ -29,6 +29,7 @@ macOS、Linux 默认使用 `~/.pi/agent/relay-profiles.json`，Windows 使用 `%
 | 管理中转站 | `/relay manage` | 收藏、备注、复制、启停、编辑、删除，按序号区分重名项 |
 | 基本操作 | `/relay add`、`/relay edit`、`/relay remove` | 逐字段编辑；旧 Key 不回显，空白不改 Key，Esc 取消 |
 | 模型映射、协议配置 | `/relay map`、`/relay advanced` | 见下文 |
+| Provider 设置 | `/relay provider` | 按 Provider 编辑公共默认值和自定义聊天模型 |
 | 全部 Provider | `/relay overview` | 查看本会话线路及启用数量，选中后快速切换 |
 | 站点管理 | `/relay sites` | 跨 Provider 多选、批量切换、更新 Key、改地址、备注、收藏、启停、删除与诊断 |
 | 线路诊断 | `/relay test` | 单条、多选或全部启用线路，默认不发请求 |
@@ -42,9 +43,45 @@ macOS、Linux 默认使用 `~/.pi/agent/relay-profiles.json`，Windows 使用 `%
 
 - 网络测试直连目标，检查 DNS、TCP 和 HTTPS 的 TLS，不发送 Key。手动模型列表检查需要确认发送 Key；不支持列表接口不代表模型不可用。真实模型测试再次确认费用后才会发送独立的 `Hi`，不附带会话。批量时按选中线路逐条请求，不跟随重定向，不自动重试或故障转移。
 - 诊断支持 `openai-completions`、`openai-responses`、`anthropic-messages`、`google-generative-ai`。按线路使用明文 Key、自定义头及协议，不模拟 Pi 全部继承配置、OAuth、第三方插件或流式响应。延迟不是生成速度。最近结果存入独立的 `relay-diagnostics.json`，有效期 15 分钟。
-- 导入支持插件配置、Pi `models.json` 中可转换的明文线路，以及重复的 `"openai": {...},` 片段。只追加，不更改当前选择、全局设置或模型目录；重复项跳过，同名或同 ID 可逐条另存。缺少 URL 时需核实 Pi 地址是否已被覆盖。命令和变量凭据不转换。确认预览后才写入。
+- 导入只追加，不更改当前选择或全局设置。原生配置会为新 Provider 导入公共设置和自定义模型；已有 Provider 的 `defaults` 或 `models` 不一致时整组跳过。重复项跳过，同名或同 ID 可逐条另存。Pi `models.json` 和重复的 `"openai": {...},` 片段只导入可转换的明文线路，不迁移模型定义。缺少 URL 时需核实 Pi 地址是否已被覆盖。命令和变量凭据不转换。确认预览后才写入。
 - 文件路径相对 Pi 当前工作目录或使用绝对路径。完整和局部导出可包含明文 Key，不覆盖已有文件。脱敏导出仅留 Provider、名称及站点来源，分享前仍需检查名称，不能用于恢复。
 - 批量操作、停用/删除、导入和恢复等变更前自动备份，在 `relay-profiles.json.backups/` 保留最近 10 份。恢复会替换设置与线路选择，区别于合并导入。并发写使用目录锁、三方合并和原子替换；冲突请重新打开菜单。异常退出后如提示锁超时，确认没有写入进程后再清理残留的 `relay-profiles.json.lock` 空目录。配置损坏无法打开菜单时，先移走损坏文件再从备份恢复。
+
+## 一个文件管理 Provider（v0.3.0）
+
+- **已有内置模型**：在 `/relay provider` 选中 Provider → 默认配置，填入公共设置，例如 `{"headers":{"User-Agent":"my-client/1.0"},"compat":{"sendSessionAffinityHeaders":true}}`。不要填写 `models`，这样 Pi 新增的内置模型会继续出现。也可以继续使用 Pi 原有的 `models.json`。
+- **全新 Provider**：`/relay add` 填新名称，先保存但不立即使用。用 `/relay provider` 设置默认协议，再选自定义聊天模型、粘贴数组。最后从 `/relay` → 全部 Provider 选线路，再用 `/model` 选模型。只有已选中线路的 Provider 会被注册。删除最后一条线路不删除公共定义。
+- **优先级**：线路 > 自定义模型 > `defaults` > Pi 基础值。公共头按名称忽略大小写合并，勿在公共头存放站点专属凭据。编辑默认值时 `!保留原值` 保留原同名请求头。`{}` 清除默认值，`[]` 清除模型目录。**指定 `models` 会替换该 Provider 整个目录，不是追加**。要移除正在使用的自定义模型，请先切到其他 Provider。
+
+以下为完整配置示例；在菜单编辑时只粘贴 `defaults` 对象或 `models` 数组本身。
+
+```json
+{
+  "version": 1,
+  "providers": {
+    "my-chat": {
+      "defaults": {
+        "api": "openai-completions",
+        "headers": { "User-Agent": "my-client/1.0" },
+        "compat": { "supportsStore": false, "maxTokensField": "max_tokens" }
+      },
+      "models": [
+        { "id": "flash", "name": "Flash", "reasoning": true, "input": ["text", "image"],
+          "contextWindow": 128000, "maxTokens": 16384 }
+      ],
+      "current": "primary",
+      "relays": [
+        { "id": "primary", "name": "主站", "baseUrl": "https://relay.example.com/v1",
+          "apiKey": "example-key", "modelMap": { "flash": "vendor/flash" } }
+      ]
+    }
+  }
+}
+```
+
+每个自定义聊天模型需要唯一 `id`，并提供 `api` 或 `defaults.api`。省略时名称使用 ID，默认纯文本、不开启推理、上下文 128000、最大输出 16384、价格按零估算。另支持 `thinkingLevelMap`、`compat`、`cost`（`input`、`output`、`cacheRead`、`cacheWrite`）。不支持用模型条目配置独立地址、密钥或请求头。
+
+**迁移**：旧配置保持兼容。要停用 `models.json`，请先备份两份文件，逐项迁移公共设置、自定义模型和线路，移走旧文件后重启检查。若还依赖 `modelOverrides`、图片生成模型等未支持字段，请保留 `models.json`。新电脑安装扩展后可直接复制完整 `relay-profiles.json`，保留选择和设置；不要用“合并导入”代替整份复制。
 
 ## 同一个模型在不同站点叫法不同
 
@@ -84,7 +121,7 @@ macOS、Linux 默认使用 `~/.pi/agent/relay-profiles.json`，Windows 使用 `%
 
 - 当前站确认后从下一次请求生效；编辑其他站不会切站。切换时从原 provider 重新计算，不沿用上一站的覆盖。手改配置后执行 `/reload`。
 - 同名字段覆盖 provider 默认值，未填写的字段继承。`chatTemplateKwargs`、`chatTemplateArgs`、`openRouterRouting` 和 `vercelGatewayRouting` 再按子键合并一层。Pi 的显式模型级 `modelOverrides` 仍有更高优先级。请求头建议与公共配置使用相同大小写。
-- 只有配置 `compat` 或 `api` 的站才会基于会话启动或切换时的模型列表生成副本。`compat` 和 `api` 作用于该 provider 的所有普通聊天模型，不作用于图片、分类或虚拟模型。动态增加模型后请 `/reload`。不建议让多个插件同时注册同名 provider。
+- 未指定自定义目录时，配置或继承 `compat` 或 `api` 的站会基于会话启动或切换时的模型列表生成副本。`compat` 和 `api` 作用于该 provider 的所有普通聊天模型，不作用于图片、分类或虚拟模型。动态增加模型后请 `/reload`。不建议让多个插件同时注册同名 provider。
 - `api` 留空沿用各模型原有协议。指定后会实际覆盖聊天模型协议，旧版仅填写此字段可能未生效，升级时请检查。`compat` 只对所用协议支持的字段有效，不转换协议或自动推断模型能力。
 - 本站请求头不支持 `!命令`；Pi 仍会解析 `$变量`。不要把只应发给某个站的私密请求头放在公共 provider 里。请求头与 Key 一样以明文保存。
 

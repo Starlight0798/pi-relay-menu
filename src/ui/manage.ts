@@ -24,7 +24,8 @@ export async function add({ctx,config,commit}: Menu, preferred?: string) {
   if (api.trim()) relay.api=api.trim();
   const group=config.providers[provider]??={relays:[]};
   group.relays.push(relay);
-  if (await ui.confirm('立即使用？',`${provider} / ${name}`)) {
+  const hint=group.relays.length===1 && !group.models ? '\n新 Provider 尚无模型？选「否」仅保存，再用 /relay provider 配置默认协议和聊天模型。' : '';
+  if (await ui.confirm('立即使用？',`${provider} / ${name}${hint}`)) {
     group.current=relay.id;
     relay.lastUsed=Date.now();
   }
@@ -73,7 +74,7 @@ export async function remove({ctx,config,active,commit}:Menu, {provider,relay:r}
   if (g.current===r.id) delete g.current;
   if (disable) r.disabled=true;
   else g.relays=g.relays.filter(item=>item.id!==r.id);
-  if (!g.relays.length) delete config.providers[provider];
+  if (!g.relays.length && !g.defaults && !g.models) delete config.providers[provider];
   await commit(config,action+'线路');
   ctx.ui.notify(`已${action} ${r.name}`,'info');
 }

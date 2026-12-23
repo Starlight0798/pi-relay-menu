@@ -190,6 +190,12 @@ function mergeGroup(base: Group | undefined, next: Group | undefined, latest: Gr
   const merged = mergeMap(byId(base), byId(next), byId(latest));
   if (current !== undefined && (!merged.has(current) || merged.get(current)?.disabled)) conflict();
   const result = { ...latest, relays: [...merged.values()] };
+  const defaults = mergeValue(base?.defaults, next.defaults, latest.defaults);
+  const models = mergeValue(base?.models, next.models, latest.models);
+  if (defaults === undefined) delete result.defaults;
+  else result.defaults = defaults;
+  if (models === undefined) delete result.models;
+  else result.models = models;
   if (current === undefined) delete result.current;
   else result.current = current;
   return result;

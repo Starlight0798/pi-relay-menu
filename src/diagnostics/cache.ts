@@ -4,6 +4,7 @@ import { mkdir, open, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { agentDir } from "../core/storage.ts";
 import type { RelayConfig } from "../core/types.ts";
+import { resolveRelay } from '../core/provider.ts';
 import { modes, outcomes } from "./probes.ts";
 import type { Result, Target } from "./probes.ts";
 
@@ -12,14 +13,14 @@ const path = () => join(agentDir(), "relay-diagnostics.json");
 
 export function targets(config: RelayConfig): Target[] {
   return Object.entries(config.providers).flatMap(([provider, group]) =>
-    group.relays.filter(relay => !relay.disabled).map(relay => ({ provider, relay })));
+    group.relays.filter(relay => !relay.disabled).map(relay => ({ provider, relay: resolveRelay(group, relay) })));
 }
 
 // A changed endpoint, protocol, credential or mapping must not inherit the previous result.
 function fingerprint({ provider, relay }: Target, config: RelayConfig) {
   const { id, baseUrl, apiKey, api, headers, modelMap, compat } = relay;
   return createHash("sha256").update(JSON.stringify([
-    provider, id, baseUrl, apiKey, api, headers, modelMap, compat, config.settings?.timeoutMs,
+    provider, id, baseUrl, apiKey, api, headers, modelMap, compat, config.settings?.timeoutMs, config.providers[provider]?.models,
   ])).digest("hex");
 }
 

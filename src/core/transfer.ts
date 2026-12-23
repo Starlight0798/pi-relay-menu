@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
-import type { Relay, RelayConfig } from './types.ts';
+import type { ProviderProfiles, Relay, RelayConfig } from './types.ts';
 import { checkUrl, validateConfig } from './validation.ts';
 
 type Fields = Record<string, unknown>;
@@ -38,7 +38,7 @@ function readSource(text: string) {
     if (entries.length !== Object.keys(root).length || !object(root.providers) || root.redacted) throw new Error();
     const blocks = Object.entries(root.providers);
     if ('version' in root || blocks.some(([, group]) => object(group) && 'relays' in group)) {
-      return { native: validateConfig(root) };
+      return { native: restoreConfig(root) };
     }
     return { blocks };
   } catch {
@@ -53,13 +53,18 @@ function literal(value: unknown): value is string {
   return !/^!|\$[A-Za-z_{]|^[A-Z_][A-Z0-9_]*_(?:KEY|TOKEN|SECRET|PASSWORD)$/.test(value.trim());
 }
 
-function safeCredentials(relay: Relay) {
-  return literal(relay.apiKey) && Object.values(relay.headers ?? {}).every(literal);
+function literalHeaders(headers: unknown) {
+  return headers === undefined || (object(headers) && Object.values(headers).every(literal));
+}
+
+function sharedFields({ defaults, models }: ProviderProfiles) {
+  return { ...(defaults && { defaults }), ...(models && { models }) };
 }
 
 export function restoreConfig(value: unknown): RelayConfig {
   const config = validateConfig(value);
-  if (!Object.values(config.providers).every(group => group.relays.every(safeCredentials))) {
+  if (!Object.values(config.providers).every(group =>
+    literalHeaders(group.defaults?.headers) && group.relays.every(r => literal(r.apiKey) && literalHeaders(r.headers)))) {
     throw new Error('备份中有命令或变量引用，无法安全恢复。');
   }
   return config;
@@ -82,13 +87,14 @@ export async function planImport(config: RelayConfig, text: string, missingUrl: 
   const next = structuredClone(config);
   const counts = { added: 0, duplicates: 0, conflicts: 0, skipped: 0 };
   const conflicts: {provider:string; relay:Relay}[] = [];
+  const providerConflicts: string[] = [];
+  let newProfiles = 0;
   let customModels = false;
   let unsupported = false;
 
   function add(provider: string, relay: Relay) {
     const relays = next.providers[provider]?.relays ?? [];
-    if (!safeCredentials(relay)) counts.skipped++;
-    else if (relays.some(r => sameEndpoint(r, relay))) counts.duplicates++;
+    if (relays.some(r => sameEndpoint(r, relay))) counts.duplicates++;
     else if (relays.some(r => r.id === relay.id || r.name === relay.name)) {
       counts.conflicts++;
       conflicts.push({provider, relay});
@@ -101,6 +107,18 @@ export async function planImport(config: RelayConfig, text: string, missingUrl: 
 
   if (source.native) {
     for (const [provider, group] of Object.entries(source.native.providers)) {
+      const local = next.providers[provider];
+      const shared = sharedFields(group);
+      // Renaming a relay cannot resolve inherited headers or a different model catalog.
+      if (local && !isDeepStrictEqual(sharedFields(local), shared)) {
+        providerConflicts.push(provider);
+        counts.conflicts += group.relays.length;
+        continue;
+      }
+      if (!local && (shared.defaults || shared.models)) {
+        next.providers[provider] = { ...shared, relays: [] };
+        newProfiles++;
+      }
       for (const relay of group.relays) add(provider, relay);
     }
   } else {
@@ -112,7 +130,7 @@ export async function planImport(config: RelayConfig, text: string, missingUrl: 
       const { apiKey, api, headers, compat, name } = block;
       customModels ||= ['models', 'modelOverrides', 'imageModelOverrides', 'classifierModelOverrides'].some(k => k in block);
       unsupported ||= 'authHeader' in block || 'oauth' in block;
-      if (!literal(apiKey) || 'oauth' in block || (headers !== undefined && (!object(headers) || !Object.values(headers).every(literal)))) {
+      if (!literal(apiKey) || 'oauth' in block || !literalHeaders(headers)) {
         counts.skipped++;
         continue;
       }
@@ -138,7 +156,7 @@ export async function planImport(config: RelayConfig, text: string, missingUrl: 
       }
     }
   }
-  return { next: validateConfig(next), counts, conflicts, customModels, unsupported };
+  return { next: validateConfig(next), counts, conflicts, providerConflicts, newProfiles, customModels, unsupported };
 }
 
 export function subset(config: RelayConfig, selected: Set<Relay>): RelayConfig {
@@ -146,7 +164,7 @@ export function subset(config: RelayConfig, selected: Set<Relay>): RelayConfig {
   for (const [provider, group] of Object.entries(config.providers)) {
     const relays = group.relays.filter(r => selected.has(r));
     if (!relays.length) continue;
-    result.providers[provider] = { relays };
+    result.providers[provider] = { ...sharedFields(group), relays };
     if (relays.some(r => r.id === group.current)) result.providers[provider].current = group.current;
   }
   return result;

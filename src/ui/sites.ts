@@ -64,7 +64,8 @@ async function switchLines(ctx: ExtensionContext, lines: Line[]): Promise<Line[]
 function siteConfig(config: RelayConfig, lines: Line[]): RelayConfig {
   const providers = Object.fromEntries([...byProvider(lines)].map(([provider, group]) => {
     const current = group.find(line => line.current)?.relay.id;
-    return [provider, { relays: group.map(line => line.relay), ...(current && { current }) }];
+    const { current: _saved, ...rest } = config.providers[provider];
+    return [provider, { ...rest, relays: group.map(line => line.relay), ...(current && { current }) }];
   }));
   return { ...config, providers };
 }
@@ -178,7 +179,7 @@ export async function sites(ctx: ExtensionContext, config: RelayConfig, active: 
         if (action === '停用') relay.disabled = true;
         else {
           profiles.relays = profiles.relays.filter(item => item !== relay);
-          if (!profiles.relays.length) delete config.providers[provider];
+          if (!profiles.relays.length && !profiles.defaults && !profiles.models) delete config.providers[provider];
         }
       };
       break;

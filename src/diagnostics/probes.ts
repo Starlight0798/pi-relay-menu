@@ -4,6 +4,7 @@ import { request as httpsRequest } from "node:https";
 import { connect, isIP } from "node:net";
 import { connect as secure } from "node:tls";
 import type { Relay } from "../core/types.ts";
+import type { ResolvedRelay } from '../core/provider.ts';
 
 export const modes = { network: "网络", auth: "模型列表", model: "模型请求" };
 export type Mode = keyof typeof modes;
@@ -17,7 +18,7 @@ export const outcomes = {
 };
 export type Outcome = keyof typeof outcomes;
 export type Result = { mode: Mode; outcome: Outcome; ms: number; at: number };
-export type Target = { provider: string; relay: Relay };
+export type Target = { provider: string; relay: ResolvedRelay };
 export type Model = { api: string; id: string };
 
 type Request = { url: URL; headers: Record<string, string>; body?: string; field: string };

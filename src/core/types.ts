@@ -13,7 +13,25 @@ export type Relay = {
   lastUsed?: number;
 };
 
-export type ProviderProfiles = { current?: string; relays: Relay[] };
+export type ProviderDefaults = Pick<Relay, 'api' | 'headers' | 'compat'>;
+export type CustomModel = {
+  id: string;
+  name?: string;
+  api?: string;
+  reasoning?: boolean;
+  thinkingLevelMap?: Partial<Record<'off'|'minimal'|'low'|'medium'|'high'|'xhigh'|'max', string | null>>;
+  input?: ('text' | 'image')[];
+  cost?: Record<'input'|'output'|'cacheRead'|'cacheWrite', number>;
+  contextWindow?: number;
+  maxTokens?: number;
+  compat?: Relay['compat'];
+};
+export type ProviderProfiles = {
+  current?: string;
+  relays: Relay[];
+  defaults?: ProviderDefaults;
+  models?: CustomModel[];
+};
 export type RelayConfig = {
   version: 1;
   providers: Record<string, ProviderProfiles>;
