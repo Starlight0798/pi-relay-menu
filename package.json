@@ -1,20 +1,32 @@
 {
   "name": "pi-relay-menu",
   "version": "0.5.0",
-  "description": "A cross-platform Pi extension for switching named API relay profiles.",
+  "description": "Switch API relay endpoints, manage provider profiles, and check connectivity from Pi’s /relay menu. No local proxy required.",
   "type": "module",
+  "author": "Starlight0798",
   "license": "MIT",
+  "homepage": "https://github.com/Starlight0798/pi-relay-menu#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Starlight0798/pi-relay-menu.git"
+    "url": "git+https://github.com/Starlight0798/pi-relay-menu.git"
   },
-  "keywords": ["pi", "coding-agent", "relay", "provider", "openai"],
+  "bugs": {
+    "url": "https://github.com/Starlight0798/pi-relay-menu/issues"
+  },
+  "keywords": ["pi-package", "pi", "pi-extension", "coding-agent", "relay", "provider", "api-switcher", "openai", "anthropic"],
+  "files": ["index.ts", "src/", "README.md", "README.zh-CN.md", "CHANGELOG.md", "LICENSE"],
   "pi": {
-    "extensions": ["./index.ts"]
+    "extensions": ["./index.ts"],
+    "image": "https://raw.githubusercontent.com/Starlight0798/pi-relay-menu/main/assets/preview.png"
   },
   "scripts": {
+    "prepublishOnly": "npm run check && npm test",
     "test": "node --experimental-strip-types --test test.mjs tests/*.test.mjs",
     "check": "tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext --allowImportingTsExtensions --skipLibCheck index.ts"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.11.0",

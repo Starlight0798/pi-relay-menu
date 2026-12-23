@@ -10,7 +10,7 @@
 ## v0.4.0
 
 - 默认简体中文；通过 `/relay language` 或「管理线路与设置 → 界面语言 / Language」切换英文，选择持久保存在 `settings.language`，无需迁移旧配置。
-- Switch between Simplified Chinese (default) and English with `/relay language`. Added an [English guide](README.en.md) and localized menus, prompts, diagnostics and errors.
+- Switch between Simplified Chinese (default) and English with `/relay language`. Added an [English guide](README.md) and localized menus, prompts, diagnostics and errors.
 
 ## v0.2.0
 

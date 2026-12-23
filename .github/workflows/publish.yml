@@ -1,0 +1,32 @@
+name: Publish to npm
+
+# After the first local publish, register publish.yml as an npm trusted publisher.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'Starlight0798/pi-relay-menu' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify release tag and package identity
+        run: |
+          test "$(node -p 'require("./package.json").name')" = pi-relay-menu
+          test "$GITHUB_REF" = "refs/tags/v$(node -p 'require("./package.json").version')"
+      - run: npm ci --ignore-scripts
+      # prepublishOnly runs the type check and tests before uploading.
+      - run: npm publish --access public --registry=https://registry.npmjs.org/ --provenance
