@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { ProviderProfiles, Relay, RelayConfig } from './types.ts';
 import { checkUrl, validateConfig } from './validation.ts';
+import { transferText as t } from '../i18n/transfer.ts';
 
 type Fields = Record<string, unknown>;
 const object = (value: unknown): value is Fields => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -21,12 +22,12 @@ function parseEntries(text: string): [string, unknown][] {
     const name: string = JSON.parse(token.slice(0, -1));
     if (scopes.length === 1) return `"${names.push(name) - 1}":`;
     const scope = scopes.at(-1)!;
-    if (scope.has(name) || name === '__proto__') throw new Error('重复或不安全的字段');
+    if (scope.has(name) || name === '__proto__') throw new Error(t.duplicateField);
     scope.add(name);
     return token;
   });
   const parsed: unknown = JSON.parse(json);
-  if (!object(parsed) || !names.length) throw new Error('需要 JSON 对象');
+  if (!object(parsed) || !names.length) throw new Error(t.objectRequired);
   return names.map((name, index) => [name, parsed[index]]);
 }
 
@@ -43,7 +44,7 @@ function readSource(text: string) {
     return { blocks };
   } catch {
     // SyntaxError may include a fragment of the key. Never propagate parser/validator text.
-    throw new Error('导入失败：请检查 JSON、重复字段及线路配置；脱敏文件不可导入。');
+    throw new Error(t.invalidSource);
   }
 }
 
@@ -65,7 +66,7 @@ export function restoreConfig(value: unknown): RelayConfig {
   const config = validateConfig(value);
   if (!Object.values(config.providers).every(group =>
     literalHeaders(group.defaults?.headers) && group.relays.every(r => literal(r.apiKey) && literalHeaders(r.headers)))) {
-    throw new Error('备份中有命令或变量引用，无法安全恢复。');
+    throw new Error(t.unsafeBackup);
   }
   return config;
 }

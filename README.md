@@ -1,5 +1,7 @@
 # pi-relay-menu
 
+简体中文 | [English](README.en.md)
+
 在 Pi 里输入 **`/relay`** 切换线路，保留原有 Provider 名称和内置模型列表。自定义聊天模型、公共请求头、兼容性和线路都可以保存在同一个 `relay-profiles.json`，无需本地代理或常驻服务。
 
 ## 安装或升级
@@ -15,13 +17,21 @@ pi update https://github.com/Starlight0798/pi-relay-menu
 
 macOS、Linux 默认使用 `~/.pi/agent/relay-profiles.json`，Windows 使用 `%USERPROFILE%\.pi\agent\relay-profiles.json`。可使用 `PI_CODING_AGENT_DIR` 指定 Pi 配置目录。原有 v1 配置无需迁移。插件不修改 `models.json` 或 `auth.json`。
 
+## 界面语言 / Language（v0.4.0）
+
+默认使用简体中文，不跟随操作系统。输入 **`/relay language`**，或进入 `/relay` → **管理线路与设置** → **界面语言 / Language**，选择「简体中文」或「English」。也可从 `/relay settings` 进入。Esc 取消，不修改配置。
+
+切换后菜单立即生效，选择保存在 `relay-profiles.json` 的 `settings.language`（`zh-CN` 或 `en`）。旧配置无需迁移，未设置时不写入默认值。命令描述、快捷键帮助和其他已打开的会话可通过 `/reload` 刷新。插件不翻译线路名、备注、模型 ID、协议、配置字段及外部服务返回的原文。
+
+To switch to English, run **`/relay language`** and select **English**. See the [English guide](README.en.md).
+
 ## 快速开始
 
 1. `/relay` → **添加线路**。输入 Pi 已有的 Provider（如 `openai`）、线路名称、Base URL、明文 Key，可选填 API 协议。确认是否立即使用。创建全新 Provider 时先选「仅保存，不切换」，再按下方说明配置模型。
 2. `/relay` → 选择一条线路即可切换。列表优先显示本会话当前线路、收藏，其余默认按最近使用排序。可按名称、域名、备注模糊搜索；已停用线路仅在管理菜单中显示。
 3. `/model` 换模型时状态栏跟随当前 Provider，显示线路及已配置的模型别名；没有匹配的覆盖时不显示。可在插件设置关闭。
 
-### 终端菜单操作（v0.3.2）
+### 终端菜单操作
 
 首页列出当前渠道（Provider，如 `openai`）的可用线路，下面只保留三个入口：
 
@@ -52,6 +62,7 @@ macOS、Linux 默认使用 `~/.pi/agent/relay-profiles.json`，Windows 使用 `%
 | 导入或导出配置 | `/relay transfer` | 文件或粘贴导入，完整、局部、脱敏导出 |
 | 备份或恢复配置 | `/relay backup` | 手动备份、查看并恢复快照 |
 | 调整菜单和状态栏 | `/relay settings` | 状态栏、排序、诊断超时（1–60 秒） |
+| 界面语言 / Language | `/relay language` | 简体中文（默认）或 English |
 
 **批量操作：** 按协议、主机、端口分组，保留各自的路径和 Key；只有主动选择批量更新 Key 才统一替换。一个 Provider 同时只选一条线路。停用或删除当前线路会撤销对应覆盖、恢复原 Provider 配置，不会自动挑选其他站点。切换与修改只改变当前会话和磁盘配置，其他已打开会话保持原选择，需自行切站或 `/reload`。
 

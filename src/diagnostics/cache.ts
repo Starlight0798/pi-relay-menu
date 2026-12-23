@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { agentDir } from "../core/storage.ts";
 import type { RelayConfig } from "../core/types.ts";
 import { resolveRelay } from '../core/provider.ts';
+import { diagnosticText as t } from '../i18n/diagnostics.ts';
 import { modes, outcomes } from "./probes.ts";
 import type { Result, Target } from "./probes.ts";
 
@@ -35,7 +36,7 @@ async function recent(): Promise<Map<string, Result>> {
   }
   try {
     const stat = await file.stat();
-    if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw new Error("诊断缓存异常");
+    if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw new Error(t.invalidCache);
     const data = JSON.parse(await file.readFile("utf8"));
     const now = Date.now();
     // The caller may have passed only one site's providers; retain other recent results.

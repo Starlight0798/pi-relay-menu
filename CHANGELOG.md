@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.4.0
+
+- 默认简体中文；通过 `/relay language` 或「管理线路与设置 → 界面语言 / Language」切换英文，选择持久保存在 `settings.language`，无需迁移旧配置。
+- Switch between Simplified Chinese (default) and English with `/relay language`. Added an [English guide](README.en.md) and localized menus, prompts, diagnostics and errors.
+
 ## v0.2.0
 
 - `/relay` 直接切换，集成线路管理、Provider 概览、搜索、收藏、备注、排序、停用、复制和设置。状态栏跟随模型变化。

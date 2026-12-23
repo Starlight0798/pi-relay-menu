@@ -7,6 +7,7 @@ import extension from '../index.ts';
 import { loadConfig, configPath, listBackups } from '../src/core/storage.ts';
 import { initialize, makeCommit } from '../src/core/runtime.ts';
 import { matches } from '../src/ui/menu.ts';
+import { language, setLanguage } from '../src/i18n/index.ts';
 
 async function setup(t) {
   const old=process.env.PI_CODING_AGENT_DIR;
@@ -162,7 +163,73 @@ test('home separates channel browsing from global tasks, browsing alone never sw
   assert.equal(pages[1][1].length,2); // q and back, not p
   assert.match(pages[2][0],/为 q 切换线路/);
   assert.match(pages[5][0],/管理线路与设置/);
-  assert.equal(pages[5][1].length,8); // seven tasks and back
+  assert.equal(pages[5][1].length,9); // eight tasks and back
   assert.deepEqual(await loadConfig(),f.data);
   assert.deepEqual(f.errors,[]);
+});
+
+test('language defaults to Chinese, cancel and reselect are no-ops, changes persist across reloads',async t=>{
+  const f=await setup(t);
+  t.after(()=>setLanguage());
+  setLanguage('en');
+  const descriptions=[];
+  const register=f.pi.registerCommand;
+  f.pi.registerCommand=(name,opts)=>{descriptions.push(opts.description);register(name,opts);};
+  await f.start();
+  assert.equal(language(),'zh-CN');
+  await f.run('language',[undefined]);
+  await f.run('language',['简体中文']);
+  assert.deepEqual(await loadConfig(), f.data);
+  assert.deepEqual(await listBackups(),[]);
+  const before=[...f.registered];
+  await f.run('', ['管理线路与设置','Language','English',undefined,undefined]);
+  assert.equal(language(),'en');
+  assert.deepEqual(await loadConfig(),{...f.data,settings:{language:'en'}});
+  assert.deepEqual([...f.registered],before);
+  const pages=f.prompts.filter(Array.isArray);
+  assert.match(pages.at(-2)[0],/Manage relays & settings.*Choose a task/);
+  assert.match(pages.at(-1)[0],/Switch relay for p/);
+  assert.match(pages.at(-1)[1][0],/同名/);
+  await f.start();
+  assert.match(descriptions[0], /切换中转站/);
+  assert.match(descriptions[1], /Switch relays/);
+  await f.run('missing',[]);
+  assert.match(f.prompts.at(-1), /Provider not found/);
+  await f.run('settings',['Language','简体中文',undefined]);
+  assert.equal(language(),'zh-CN');
+  assert.match(f.prompts.at(-1)[0],/调整菜单/);
+  assert.deepEqual(await loadConfig(),{...f.data,settings:{language:'zh-CN'}});
+  assert.deepEqual(f.errors,[]);
+});
+
+test('direct language command only changes language after a successful write',async t=>{
+  const f=await setup(t);
+  t.after(()=>setLanguage());
+  await f.start();
+  let idle=true;
+  f.ctx.isIdle=()=>idle;
+  const select=f.ctx.ui.select;
+  f.ctx.ui.select=(...args)=>{idle=false;return select(...args);};
+  await f.run('language',['English']);
+  assert.equal(f.errors.length,1);
+  assert.equal(language(),'zh-CN');
+  assert.deepEqual(await loadConfig(),f.data);
+  f.ctx.ui.select=select;
+  idle=true;
+  await f.run('language',['English']);
+  assert.equal(language(),'en');
+  assert.match(f.prompts.at(-1),/Switched to English/);
+});
+
+test('invalid profiles still report errors in the selected language without echoing credentials',async t=>{
+  const f=await setup(t);
+  t.after(()=>setLanguage());
+  f.data.providers.p.current='missing';
+  await writeFile(configPath(),JSON.stringify({...f.data,settings:{language:'en'}}));
+  await f.start();
+  assert.match(f.errors[0], /Failed to read configuration: Invalid relay configuration/);
+  assert.doesNotMatch(f.errors[0],/secret-A/);
+  assert.equal(f.registered.size,0);
+  await writeFile(configPath(),JSON.stringify({version:1, providers:{},settings:{language:'fr'}}));
+  await assert.rejects(loadConfig(),/Invalid relay configuration/);
 });

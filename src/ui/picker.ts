@@ -1,4 +1,8 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { fmt } from '../i18n/index.ts';
+import { menuText as t } from '../i18n/menu.ts';
+import { profileText } from '../i18n/profiles.ts';
+import { transferText } from '../i18n/transfer.ts';
 import {
   fuzzyMatch, getSelectPageIndex, Input, Key, matchesKey, replaceControlCharacters,
   truncateToWidth, visibleWidth, wrapTextWithAnsi,
@@ -11,13 +15,14 @@ export async function pick(
   home?: HomeActions,
 ): Promise<string | undefined> {
   const labels = options.map(replaceControlCharacters);
-  const exit = '← 返回上一级';
+  const exit = t.previous;
+  const destructive = new Set([profileText.deleteRelay, profileText.disableRelay, transferText.delete, transferText.disable]);
   if (back && !options.includes(exit)) labels.push(exit);
   const [heading, ...details] = title.split(/\r?\n/).map(replaceControlCharacters);
 
   return ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
     const input = new Input({
-      prompt: '/ ', placeholder: '输入筛选', placeholderStyle: text => theme.fg('dim', text),
+      prompt: '/ ', placeholder: t.filter, placeholderStyle: text => theme.fg('dim', text),
     });
     input.setValue(state.query);
     let results: number[] = [];
@@ -101,7 +106,7 @@ export async function pick(
         const lines = info.slice(detailPage * infoHeight, (detailPage + 1) * infoHeight);
 
         const position = `${count ? cursor + 1 : 0}/${count}`;
-        const counter = state.query && width >= 24 ? `${position} · 共 ${labels.length}` : position;
+        const counter = state.query && width >= 24 ? `${position} · ${fmt(t.total, labels.length)}` : position;
         const suffix = visibleWidth(counter) + 1;
         lines.push(width >= suffix + 5
           ? input.render(width - suffix)[0] + theme.fg('muted', ` ${counter}`)
@@ -111,10 +116,11 @@ export async function pick(
         const divider = home && available >= 5 && width >= 22;
         pageSize = Math.max(1, Math.min(9, available - Number(!!divider)));
         const start = Math.max(0, Math.min(cursor - Math.floor(pageSize / 2), count - pageSize));
-        if (!count) lines.push(theme.fg('muted', '  无匹配项'));
+        if (!count) lines.push(theme.fg('muted', '  ' + t.empty));
         for (const index of results.slice(start, start + pageSize)) {
           if (divider && index === home.lines) {
-            lines.push(theme.fg('dim','  ── 管理与工具 ' + '─'.repeat(Math.max(0,width - 16))));
+            const prefix = `  ── ${t.divider} `;
+            lines.push(theme.fg('dim',prefix + '─'.repeat(Math.max(0,width - visibleWidth(prefix)))));
           }
           if (index === results[cursor]) {
             expanded.forEach((line, i) => lines.push(theme.fg('accent', (i ? '  ' : '› ') + line)));
@@ -122,18 +128,18 @@ export async function pick(
             const label = truncateToWidth(labels[index], labelWidth, '…');
             const color = index === options.length ? 'muted' :
               home && index < home.lines && /^\d+\. ✓/.test(label) ? 'success' :
-              /^(删除线路|停用线路|删除|停用)$/.test(label) ? 'warning' : undefined;
+              destructive.has(labels[index]) ? 'warning' : undefined;
             lines.push('  ' + (color ? theme.fg(color,label) : label));
           }
         }
 
-        const escape = state.query ? '清空' : back ? '返回' : '退出';
-        const more = detailPages > 1 ? `Tab 详情 ${detailPage + 1}/${detailPages}  ` : '';
+        const escape = state.query ? t.clear : back ? t.back : t.exit;
+        const more = detailPages > 1 ? `Tab ${t.details} ${detailPage + 1}/${detailPages}  ` : '';
         const onLine = home && results[cursor] < home.lines;
-        const hints = [`Enter ${onLine?'切换':'确认'}  Esc ${escape}`];
-        if (onLine && !state.query) hints.push('→ 管理');
-        if (home?.lines && !state.query && detailPages === 1) hints.push(onLine?'Tab 工具':'Tab 线路');
-        hints.push('↑↓ 移动', 'PgUp/Dn 翻页', 'Home/End 首尾');
+        const hints = [`Enter ${onLine?t.switch:t.confirm}  Esc ${escape}`];
+        if (onLine && !state.query) hints.push(t.right);
+        if (home?.lines && !state.query && detailPages === 1) hints.push(onLine?t.tools:t.relays);
+        hints.push(t.move, t.page, t.ends);
         let footer = more;
         for (const hint of hints) {
           if (visibleWidth(footer + hint) > width && footer) break;

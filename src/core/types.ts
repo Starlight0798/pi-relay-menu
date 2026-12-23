@@ -1,3 +1,4 @@
+import type { Language } from '../i18n/index.ts';
 export type Relay = {
   id: string;
   name: string;
@@ -35,6 +36,6 @@ export type ProviderProfiles = {
 export type RelayConfig = {
   version: 1;
   providers: Record<string, ProviderProfiles>;
-  settings?: { timeoutMs?: number; hideStatus?: boolean; sort?: 'recent' | 'name' | 'original' };
+  settings?: { language?: Language; timeoutMs?: number; hideStatus?: boolean; sort?: 'recent' | 'name' | 'original' };
 };
 export type Commit = (next: RelayConfig, reason?: string) => Promise<void>;

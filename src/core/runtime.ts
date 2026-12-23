@@ -1,5 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { isDeepStrictEqual as equal } from 'node:util';
+import { coreText as t } from '../i18n/core.ts';
+import { fmt, setLanguage } from '../i18n/index.ts';
 import { validateConfig } from './validation.ts';
 import type { Relay, RelayConfig, Commit, ProviderProfiles } from './types.ts';
 import { loadConfig, transact } from './storage.ts';
@@ -17,7 +19,7 @@ function needsCatalog(relay: Relay) {
 
 function relayModels(registry: ExtensionContext["modelRegistry"], provider: string, relay: Relay) {
   const chat = registry.getModelsOfType("chat", provider).filter((m) => m.api !== "pi-virtual");
-  if (!chat.length) throw new Error(`${provider} 没有可应用 compat 或 api 的聊天模型`);
+  if (!chat.length) throw new Error(fmt(t.noChatModels, provider));
   // Supplying models replaces the whole catalog. Preserve all model types and metadata.
   return [
     ...chat.map((model) => ({
@@ -50,7 +52,7 @@ function registerRelay({ pi, active }: Runtime, provider: string, relay: Resolve
 export function status(runtime: Runtime, ctx: ExtensionContext, model = ctx.model) {
   const relay = model && runtime.active.get(model.provider);
   const text = relay && model?.baseUrl === relay.baseUrl && !runtime.settings?.hideStatus
-    ? `Relay: ${/^http:/i.test(relay.baseUrl) ? '⚠ HTTP · ' : ''}${relay.name}` : undefined;
+    ? `${t.statusRelay}${/^http:/i.test(relay.baseUrl) ? t.httpWarning : ''}${relay.name}` : undefined;
   const alias = model && relay?.modelMap && Object.hasOwn(relay.modelMap, model.id) && relay.modelMap[model.id];
   ctx.ui.setStatus('pi-relay-menu', text && alias ? `${text} · ${alias}` : text);
 }
@@ -72,7 +74,7 @@ function changes(runtime: Runtime, base: RelayConfig, next: RelayConfig) {
       const old = resolved(before,active.id);
       const edited = resolved(after,active.id);
       if (!equal(old,edited) || (before?.current === active.id && !after?.current)) {
-        if (old && (active.baseUrl !== old.baseUrl || active.apiKey !== old.apiKey)) throw new Error(`${p} 的地址或凭据在别处更改过，请先重新选择线路`);
+        if (old && (active.baseUrl !== old.baseUrl || active.apiKey !== old.apiKey)) throw new Error(`${p}${t.changedElsewhere}`);
         plan.set(p, edited?.disabled || (before?.current === active.id && !after?.current) ? undefined : edited);
       }
     }
@@ -96,7 +98,7 @@ async function applyPlan(runtime: Runtime, ctx: ExtensionContext, plan: Map<stri
     if (model && plan.has(model.provider)) {
       try { if (!await pi.setModel(model)) failures.push(model.id); } catch (error) { failures.push(error); }
     }
-    if (failures.length) throw new AggregateError(failures,'撤销切换失败，请立即 /reload 并检查当前线路');
+    if (failures.length) throw new AggregateError(failures,t.rollbackFailed);
   };
   try {
     for (const [p,relay] of plan) {
@@ -114,7 +116,7 @@ async function applyPlan(runtime: Runtime, ctx: ExtensionContext, plan: Map<stri
     if (model && plan.has(model.provider) && plan.get(model.provider)) {
       const refreshed = ctx.modelRegistry.find(model.provider,model.id);
       if (!refreshed || refreshed.baseUrl !== plan.get(model.provider)?.baseUrl || !await pi.setModel(refreshed)) {
-        throw new Error(`无法刷新 ${model.provider}/${model.id}`);
+        throw new Error(fmt(t.refreshModelFailed, model.provider, model.id));
       }
     }
     return rollback;
@@ -135,11 +137,11 @@ export function makeCommit(runtime:Runtime, ctx:ExtensionContext, base:RelayConf
     if (current && plan.has(current.provider)) {
       const catalog = plan.get(current.provider)?.catalog;
       if ((catalog && !catalog.some(m => m.id === current.id)) || (!catalog && runtime.active.get(current.provider)?.catalog)) {
-        throw new Error('操作将移除当前模型定义，请先用 /model 切换到其他 Provider');
+        throw new Error(t.removeCurrentModel);
       }
     }
     for (const [provider,relay] of plan) {
-      if (relay && hasHigherPriorityAuth(ctx,provider)) throw new Error(`${provider} 存在优先级更高的 Pi 凭据（--api-key 或 auth.json），请先处理凭据冲突`);
+      if (relay && hasHigherPriorityAuth(ctx,provider)) throw new Error(`${provider}${t.higherPriorityCredentials}`);
     }
     const insecure = new Set<string>();
     for (const [p,group] of Object.entries(next.providers)) {
@@ -148,11 +150,11 @@ export function makeCommit(runtime:Runtime, ctx:ExtensionContext, base:RelayConf
         if (/^http:/i.test(r.baseUrl) && (old?.baseUrl !== r.baseUrl || old.apiKey !== r.apiKey || plan.get(p)?.id === r.id)) insecure.add(r.baseUrl);
       }
     }
-    if (insecure.size && !await ctx.ui.confirm('HTTP 明文传输', `使用这些线路时 Key 及对话内容可能被截获，继续？\n${[...insecure].join('\n')}`)) throw new Cancelled();
-    if (!ctx.isIdle()) throw new Error('有请求正在运行，请稍后再试');
+    if (insecure.size && !await ctx.ui.confirm(t.httpPlaintextTitle, fmt(t.httpPlaintextPrompt, [...insecure].join('\n')))) throw new Cancelled();
+    if (!ctx.isIdle()) throw new Error(t.requestRunning);
     const saved = await transact(base,next,reason,async merged => {
       for (const [p,r] of plan) {
-        if (r && !equal(resolved(merged.providers[p],r.id),r)) throw new Error(`${p} 线路已在别处更改，请重新选择`);
+        if (r && !equal(resolved(merged.providers[p],r.id),r)) throw new Error(`${p} ${t.relayChangedElsewhere}`);
       }
       return applyPlan(runtime,ctx,plan);
     });
@@ -173,29 +175,29 @@ export async function initialize(pi: ExtensionAPI): Promise<Runtime> {
   });
   const errors:string[]=[];
   try {
-    const config = await loadConfig();
+    const config = await loadConfig(setLanguage);
     runtime.settings=config.settings;
     for (const [p,g] of Object.entries(config.providers)) {
       const r = resolved(g);
       if (r) {
-        try { registerRelay(runtime,p,r); } catch { errors.push(`${p} 注册失败`); }
+        try { registerRelay(runtime,p,r); } catch { errors.push(`${p}${t.registerFailed}`); }
       }
     }
-  } catch (e) { errors.push(`配置读取失败：${(e as Error).message}`); }
+  } catch (e) { errors.push(fmt(t.configReadFailed, (e as Error).message)); }
   pi.on('session_start', (_,ctx) => {
     for (const error of errors) ctx.ui.notify(error,'error');
     for (const [p,r] of runtime.active) {
       if (hasHigherPriorityAuth(ctx,p)) {
         pi.unregisterProvider(p);
         runtime.active.delete(p);
-        ctx.ui.notify(`${p} 存在优先级更高的 Pi 凭据，已取消线路覆盖，请检查 --api-key 或 auth.json`,'error');
+        ctx.ui.notify(`${p}${t.higherPriorityCredentialsSession}`,'error');
         continue;
       }
       if (r.catalog || !needsCatalog(r)) continue;
       try { registerRelay(runtime,p,r,ctx); } catch {
         pi.unregisterProvider(p);
         runtime.active.delete(p);
-        ctx.ui.notify(`${p}：无法应用高级配置，已取消线路覆盖，请检查协议与模型`, 'error');
+        ctx.ui.notify(`${p}${t.advancedConfigFailed}`, 'error');
       }
     }
     status(runtime,ctx);

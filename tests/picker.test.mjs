@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CURSOR_MARKER, getKeybindings, stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui';
 import { pick } from '../src/ui/picker.ts';
+import { setLanguage } from '../src/i18n/index.ts';
 
 const up = '\x1b[A', down = '\x1b[B', home = '\x1b[H', end = '\x1b[F';
 const pgUp = '\x1b[5~', pgDown = '\x1b[6~', esc = '\x1b', enter = '\r';
@@ -23,6 +24,20 @@ function open(options, { title = 'Relay › 线路', state = { index: 0, query: 
     view(width = 72) { return component.render(width).map(stripTerminalSequences).join('\n'); },
   };
 }
+
+test('English picker localizes filtering, navigation and shortcuts without changing values', async t => {
+  setLanguage('en');
+  t.after(() => setLanguage());
+  const p = open(['1. 线路 A', 'Add relay'], {title:'Relay', back:true, actions:{lines:1}});
+  assert.match(p.view(), /Type to filter/);
+  assert.match(p.view(), /Enter Switch  Esc Back  → Manage/);
+  assert.match(p.view(), /← Back/);
+  p.send('z');
+  assert.match(p.view(), /No matches/);
+  assert.match(p.view(), /Esc Clear/);
+  p.send(esc, enter);
+  assert.equal(await p.result, '1. 线路 A');
+});
 
 test('root wraps, pages by visible rows and supports Home, End and exit', async () => {
   const options = Array.from({ length: 32 }, (_, i) => `线路 ${i}`);

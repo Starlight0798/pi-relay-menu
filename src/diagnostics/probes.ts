@@ -5,16 +5,34 @@ import { connect, isIP } from "node:net";
 import { connect as secure } from "node:tls";
 import type { Relay } from "../core/types.ts";
 import type { ResolvedRelay } from '../core/provider.ts';
+import { diagnosticText as t } from '../i18n/diagnostics.ts';
 
-export const modes = { network: "网络", auth: "模型列表", model: "模型请求" };
+export const modes = {
+  get network() { return t.network; },
+  get auth() { return t.auth; },
+  get model() { return t.modelRequest; },
+};
 export type Mode = keyof typeof modes;
 export const outcomes = {
-  ok: "成功", url: "地址无效", api: "不支持此协议", model: "无可用模型",
-  credentials: "不支持此 Key 或请求头配置", list: "不支持模型列表或路径不匹配",
-  dns: "DNS 解析失败", tcp: "TCP 连接失败", tls: "TLS 验证或握手失败", timeout: "超时",
-  redirect: "已拒绝重定向", denied: "鉴权或权限失败", limited: "限流或额度不足",
-  missing: "模型或路径不存在", client: "请求被拒绝", server: "服务端错误",
-  invalid: "返回格式异常", large: "响应过大", transport: "连接异常",
+  get ok() { return t.ok; },
+  get url() { return t.url; },
+  get api() { return t.api; },
+  get model() { return t.model; },
+  get credentials() { return t.credentials; },
+  get list() { return t.list; },
+  get dns() { return t.dns; },
+  get tcp() { return t.tcp; },
+  get tls() { return t.tls; },
+  get timeout() { return t.timeout; },
+  get redirect() { return t.redirect; },
+  get denied() { return t.denied; },
+  get limited() { return t.limited; },
+  get missing() { return t.missing; },
+  get client() { return t.client; },
+  get server() { return t.server; },
+  get invalid() { return t.invalid; },
+  get large() { return t.large; },
+  get transport() { return t.transport; },
 };
 export type Outcome = keyof typeof outcomes;
 export type Result = { mode: Mode; outcome: Outcome; ms: number; at: number };
@@ -114,7 +132,7 @@ async function network(origin: string, signal: AbortSignal, details: string[]): 
     start = now;
   }
   const socket = connect({ host, port: Number(url.port || (https ? 443 : 80)) });
-  if (isIP(host)) details.push("IP 直连，跳过 DNS");
+  if (isIP(host)) details.push(t.directIp);
   else socket.once("lookup", error => { if (!error) mark("DNS"); });
   try {
     await once(socket, "connect", { signal });

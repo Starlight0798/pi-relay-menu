@@ -5,6 +5,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual as equal } from "node:util";
+import { coreText as t } from '../i18n/core.ts';
+import type { Language } from '../i18n/index.ts';
 import type { RelayConfig } from "./types.ts";
 import { validateConfig } from "./validation.ts";
 
@@ -24,11 +26,12 @@ function checked(value: unknown): RelayConfig {
   try {
     return validateConfig(value);
   } catch {
-    throw new Error("中转站配置无效，请检查线路、modelMap 和插件设置");
+    throw new Error(t.invalidConfig);
   }
 }
 
-async function readConfig(path: string, allowMissing: boolean): Promise<RelayConfig> {
+type OnLanguage = (language?: Language) => void;
+async function readConfig(path: string, allowMissing: boolean, onLanguage?: OnLanguage): Promise<RelayConfig> {
   let raw: string;
   try {
     const info = await lstat(path);
@@ -42,20 +45,28 @@ async function readConfig(path: string, allowMissing: boolean): Promise<RelayCon
       await file.close();
     }
   } catch (error) {
-    if (allowMissing && (error as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, providers: {} };
-    throw new Error("无法安全读取中转站配置或备份");
+    if (allowMissing && (error as NodeJS.ErrnoException).code === "ENOENT") {
+      onLanguage?.();
+      return { version: 1, providers: {} };
+    }
+    throw new Error(t.unsafeRead);
   }
   let value: unknown;
   try {
     value = JSON.parse(raw);
   } catch {
-    throw new Error("中转站配置或备份不是合法 JSON");
+    throw new Error(t.invalidJson);
+  }
+  // Localize even validation errors. Backup previews and merge reads never change the UI.
+  if (onLanguage) {
+    const lang: unknown = (value as RelayConfig | null)?.settings?.language;
+    if (lang === 'zh-CN' || lang === 'en' || lang === undefined) onLanguage(lang);
   }
   return checked(value);
 }
 
-export async function loadConfig(): Promise<RelayConfig> {
-  return readConfig(configPath(), true);
+export async function loadConfig(onLanguage?: OnLanguage): Promise<RelayConfig> {
+  return readConfig(configPath(), true, onLanguage);
 }
 
 async function atomicWrite(path: string, config: RelayConfig): Promise<void> {
@@ -81,7 +92,7 @@ async function withLock<T>(path: string, work: () => Promise<T>): Promise<T> {
   try {
     await mkdir(agentDir(), { recursive: true, mode: 0o700 });
   } catch {
-    throw new Error("无法创建中转站配置目录");
+    throw new Error(t.cannotCreateDir);
   }
   // Never break a live writer's lock just because applying a relay is slow.
   for (;;) {
@@ -89,8 +100,8 @@ async function withLock<T>(path: string, work: () => Promise<T>): Promise<T> {
       await mkdir(lock, { mode: 0o700 });
       break;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw new Error("无法获取中转站配置写锁");
-      if (performance.now() >= deadline) throw new Error("配置写锁等待超时，请稍后重试；确认没有写入进程后可清理 relay-profiles.json.lock");
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw new Error(t.cannotAcquireLock);
+      if (performance.now() >= deadline) throw new Error(t.lockTimeout);
       await delay(20 + Math.random() * 50);
     }
   }
@@ -100,7 +111,7 @@ async function withLock<T>(path: string, work: () => Promise<T>): Promise<T> {
     try {
       await rmdir(lock);
     } catch {
-      throw new Error("无法释放中转站配置写锁，请检查配置状态");
+      throw new Error(t.cannotReleaseLock);
     }
   }
 }
@@ -114,7 +125,7 @@ async function backupNames(dir: string, create = false): Promise<string[]> {
       .map((entry) => entry.name).sort().reverse();
   } catch (error) {
     if (!create && (error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw new Error("无法安全访问中转站备份目录");
+    throw new Error(t.unsafeBackupDir);
   }
 }
 
@@ -125,7 +136,7 @@ export async function listBackups(): Promise<string[]> {
 export async function readBackup(filename: string): Promise<RelayConfig> {
   const dir = `${configPath()}.backups`;
   if (!BACKUP_NAME.test(filename) || !(await backupNames(dir)).includes(filename)) {
-    throw new Error("备份文件名无效或备份不存在");
+    throw new Error(t.invalidBackup);
   }
   return readConfig(join(dir, filename), false);
 }
@@ -136,7 +147,7 @@ async function backupLocked(path: string, config: RelayConfig, reason: string): 
   const names = await backupNames(dir, true);
   // Keep lexical order even for multiple backups in one millisecond or a clock reset.
   const time = Math.max(Date.now(), Number(names[0]?.split("-")[0] ?? 0) + 1);
-  if (!Number.isSafeInteger(time)) throw new Error("备份时间戳无效");
+  if (!Number.isSafeInteger(time)) throw new Error(t.invalidTimestamp);
   const stamp = String(time).padStart(16, "0");
   const candidate = `${stamp}-${reason}.json`;
   const name = BACKUP_NAME.test(candidate) ? candidate : `${stamp}-change.json`;
@@ -145,7 +156,7 @@ async function backupLocked(path: string, config: RelayConfig, reason: string): 
     for (const old of names.slice(KEEP - 1)) await unlink(join(dir, old));
     return name;
   } catch {
-    throw new Error("无法保存或清理中转站备份");
+    throw new Error(t.saveBackupFailed);
   }
 }
 
@@ -156,7 +167,7 @@ export async function createBackup(config: RelayConfig, reason: string): Promise
 }
 
 function conflict(): never {
-  throw new Error("中转站配置已被其他进程修改，存在冲突，请重新加载后重试");
+  throw new Error(t.conflict);
 }
 
 function mergeValue<T>(base: T, next: T, latest: T): T {
@@ -232,8 +243,8 @@ export async function transact(
     try {
       rollback = await apply(structuredClone(merged));
     } catch (error) {
-      if (error instanceof AggregateError) throw new Error('应用及回滚均失败，请立即 /reload 并检查当前会话');
-      throw new Error('应用中转站配置失败，未写入配置。请检查 Provider、模型和协议，或重新选择线路');
+      if (error instanceof AggregateError) throw new Error(t.applyRollbackFailed);
+      throw new Error(t.applyFailed);
     }
     if (changed) {
       try {
@@ -242,9 +253,9 @@ export async function transact(
         try {
           await rollback();
         } catch {
-          throw new Error("保存中转站配置失败，回滚也失败，请检查当前会话");
+          throw new Error(t.saveRollbackFailed);
         }
-        throw new Error("保存中转站配置失败，已回滚当前会话");
+        throw new Error(t.saveRolledBack);
       }
     }
     return merged;
