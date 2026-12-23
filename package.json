@@ -1,0 +1,22 @@
+{
+  "name": "pi-relay-menu",
+  "version": "0.1.0",
+  "description": "A cross-platform Pi extension for switching named API relay profiles.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Starlight0798/pi-relay-menu.git"
+  },
+  "keywords": ["pi", "coding-agent", "relay", "provider", "openai"],
+  "pi": {
+    "extensions": ["./index.ts"]
+  },
+  "scripts": {
+    "check": "tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext --skipLibCheck index.ts"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.11.0",
+    "typescript": "^5.0.0"
+  }
+}
