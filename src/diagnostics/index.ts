@@ -17,6 +17,22 @@ function label({ provider, relay }: Target) {
   return `${display(provider)} / ${display(relay.name)}`;
 }
 
+export function nextStep(outcome: Result['outcome']) {
+  if (outcome === 'url' || outcome === 'redirect') return t.nextUrl;
+  if (outcome === 'credentials') return t.nextCredentials;
+  if (outcome === 'api') return t.nextApi;
+  if (outcome === 'client') return t.nextClient;
+  if (outcome === 'server') return t.nextServer;
+  if (outcome === 'large') return t.nextLarge;
+  if (outcome === 'invalid') return t.nextInvalid;
+  if (outcome === 'missing' || outcome === 'list' || outcome === 'model') return t.nextMissing;
+  if (outcome === 'limited') return t.nextLimited;
+  if (outcome === 'timeout') return t.nextTimeout;
+  if (outcome === 'tls') return t.nextTls;
+  if (outcome === 'denied') return t.nextDenied;
+  return t.nextNetwork;
+}
+
 async function scope(ctx: ExtensionContext, available: Target[]) {
   if (available.length < 2) return available;
   const names = available.map((target, i) => `${i + 1}. ${label(target)}`);
@@ -77,19 +93,25 @@ async function chooseModels(ctx: ExtensionContext, config: RelayConfig, selected
   return models;
 }
 
-export async function diagnostics(ctx: ExtensionContext, config: RelayConfig, provider?: string, relayId?: string): Promise<void> {
+export type Failure = {
+  provider: string; id: string; outcome: Result['outcome']; summary: string; hint: string;
+};
+
+export async function diagnostics(ctx: ExtensionContext, config: RelayConfig, provider?: string, relayId?: string,
+  exact?: Model): Promise<Failure[] | undefined> {
   const available = targets(config).filter(target => (provider === undefined || target.provider === provider) &&
     (relayId === undefined || target.relay.id === relayId));
-  if (!available.length) return ctx.ui.notify(t.noRelays, "warning");
+  if (!available.length) { ctx.ui.notify(t.noRelays, "warning"); return; }
   const options = { network: t.networkOption, auth: t.authOption, model: t.modelOption };
-  const choice = await ctx.ui.select(t.manual, Object.values(options));
-  const mode = (Object.keys(options) as Mode[]).find(key => options[key] === choice);
+  const choice = exact ? t.modelOption : await ctx.ui.select(t.manual, Object.values(options));
+  const mode = exact ? 'model' : (Object.keys(options) as Mode[]).find(key => options[key] === choice);
   if (!mode) return;
   const selected = await scope(ctx, available);
   if (!selected.length) return;
-  const models = await chooseModels(ctx, config, selected, mode);
+  const models = exact ? new Map([[provider!, exact]]) : await chooseModels(ctx, config, selected, mode);
   if (!models) return;
   const plans = selected.map(target => {
+    if (exact) return { target, plan: prepare({...target.relay, api:exact.api, modelMap:undefined}, 'model', exact) };
     const model = models.get(target.provider);
     const custom = mode === 'model' && model && probeModels(ctx,config,target.provider,target.relay).find(m => m.id === model.id);
     const relay = custom ? { ...target.relay, api: custom.api, compat: custom.compat,
@@ -108,6 +130,7 @@ export async function diagnostics(ctx: ExtensionContext, config: RelayConfig, pr
       `${fmt(t.cost, requests.length)}\n${details}`)) return;
   }
 
+  const failures: Failure[] = [];
   const results = new Map<Target, Result>();
   const lines: string[] = [];
   for (const { target, plan } of plans) {
@@ -116,14 +139,21 @@ export async function diagnostics(ctx: ExtensionContext, config: RelayConfig, pr
     results.set(target, result);
     if (mode === "network" && plan.origin.startsWith("http:")) details.push(t.plainHttp);
     const text = result.outcome === "ok" ? `${t.ok} ${result.ms}ms` : outcomes[result.outcome];
-    lines.push(fmt(t.result, label(target), text) + (details.length ? fmt(t.details, details.join(" · ")) : ""));
+    const summary = fmt(t.result, label(target), text) + (details.length ? fmt(t.details, details.join(" · ")) : "");
+    const hint = result.outcome === 'ok' ? '' : fmt(t.nextSteps, nextStep(result.outcome));
+    if (hint) failures.push({provider:target.provider, id:target.relay.id, outcome:result.outcome, summary, hint});
+    lines.push(hint ? `${summary}\n${hint}` : summary);
   }
   const hint = mode === "auth" ? t.authHint : "";
   ctx.ui.notify(`${fmt(t.summary, modes[mode])}${hint}\n${lines.join("\n")}`,
     [...results.values()].every(r => r.outcome === "ok") ? "info" : "warning");
+  // A remote ID tested outside the configured catalog cannot establish the
+  // health of any configured model, even when their names coincide.
+  if (exact) return failures;
   try {
     await saveResults(config, results);
   } catch {
     ctx.ui.notify(t.cacheWriteFailed, "warning");
   }
+  return failures;
 }

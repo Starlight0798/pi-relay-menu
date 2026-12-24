@@ -6,6 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { diagnostics, latencyLabels } from "../src/diagnostics/index.ts";
+import { discoverModels } from "../src/diagnostics/probes.ts";
+import { remoteModels } from "../src/ui/remote.ts";
+import { diagnose } from "../src/ui/manage.ts";
+import { nativeText } from "../src/i18n/native.ts";
 
 const key = "dummy-private-key";
 const secret = "dummy-header-value";
@@ -186,6 +190,73 @@ test("HTTPS network probe reports TLS failure on a plain loopback server without
   assert.match((await latencyLabels(f.config)).get("p:a"), /TLS/);
   assert.match(f.ui.at(-1), /TCP \d+ms/);
   assert.equal(f.requests.length, 0);
+});
+
+test("remote discovery is explicit, protocol-aware, bounded and rejects untrusted IDs", async t => {
+  const f = await setup(t);
+  f.relay.api = "openai-responses";
+  f.reply = res => res.end(JSON.stringify({ data: [
+    { id: "models/gpt-4o" }, { id: "gpt-4o" }, { id: "vendor/model.v2" },
+  ] }));
+  const found = await discoverModels(f.relay, 1000);
+  assert.equal(found.outcome, "ok");
+  assert.deepEqual(found.models.map(model => model.id), ["models/gpt-4o", "gpt-4o", "vendor/model.v2"]);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].method, "GET");
+  assert.equal(f.requests[0].path, "/private-path/v1/models");
+
+  f.reply = res => res.end(JSON.stringify({ data: [{ id: "safe" }, { id: "bad id" }] }));
+  const invalid = await discoverModels(f.relay, 1000);
+  assert.equal(invalid.outcome, "invalid");
+  assert.deepEqual(invalid.models, []);
+
+  f.reply = res => res.writeHead(302, { Location: "/models" }).end();
+  const redirect = await discoverModels(f.relay, 1000);
+  assert.equal(redirect.outcome, "redirect");
+  assert.equal(f.requests.length, 3);
+});
+
+test('remote ID actions are independent, opt-in, and never remap a direct test', async t => {
+  const f = await setup(t);
+  f.relay.api = 'openai-responses';
+  f.reply = res => res.end(JSON.stringify({data:[{id:'new'},{id:'local'}]}));
+  const {config,relay} = f;
+  config.providers.p.models = [{id:'local',api:'openai-completions',contextWindow:8192}];
+  const original = structuredClone(config), commits = [];
+  const run = (choices, confirms) => remoteModels({config,ctx:f.context(choices,confirms),commit:next=>commits.push(next)}, {provider:'p',relay});
+  await run([], [false]);
+  await run([], [true,false]);
+  assert.equal(f.connections,0);
+  await run(['local','测试'], [true,true,true,false]);
+  assert.deepEqual(f.requests.map(r=>r.method),['GET']);
+  await run(['local','测试'], [true,true,true,true]);
+  assert.equal(JSON.parse(f.requests.at(-1).body).model,'local');
+  assert.match(f.requests.at(-1).path,/responses$/);
+  assert.deepEqual(await readdir(f.dir),[]);
+  await run(['new','映射','local'], [true,true,false]);
+  await run(['new','添加'], [true,true,false]);
+  assert.equal(commits.length,0);
+  await run(['new','映射','local'], [true,true,true]);
+  const mapped = structuredClone(original);
+  mapped.providers.p.relays[0].modelMap.local = 'new';
+  assert.deepEqual(commits[0],mapped);
+  await run(['new','添加'], [true,true,true]);
+  assert.equal(commits[1].version,2);
+  assert.equal(commits[1].providers.p.modelMode,'replace');
+  assert.deepEqual(commits[1].providers.p.models,[...original.providers.p.models,{id:'new',api:relay.api}]);
+  assert.deepEqual(config,original);
+  assert.doesNotMatch(JSON.stringify(f.ui),/dummy-private-key|dummy-header-value/);
+});
+
+test('a failed test opens the exact relay for inspection without another request or a save',async t=>{
+  const f = await setup(t);
+  f.reply = res => res.writeHead(403).end('not for display');
+  const ctx = f.context(['鉴权',nativeText.inspect], [true]);
+  await diagnose({ctx,config:f.config,commit:assert.fail},'p','a');
+  assert.equal(f.requests.length,1);
+  assert.match(JSON.stringify(f.ui),/403.*下一步/);
+  assert.match(f.ui.at(-1)[0],/p.*A/);
+  assert.doesNotMatch(JSON.stringify(f.ui),/not for display|dummy-private-key|dummy-header-value/);
 });
 
 test("total timeout includes a stalled response body", async t => {

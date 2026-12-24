@@ -3,6 +3,11 @@ import { messages } from './index.ts';
 export const checkText = messages({
   title:'离线配置检查 · {0} 个渠道 · {1} 条线路（含停用）· {2} 条提示',
   empty:'暂无渠道配置，请先添加线路。', clean:'未发现配置问题。',
+  hint:'选择提示查看处理选项，不会自动修改配置。',
+  help:'选择要打开的工具。返回后将重新检查配置。',
+  authHelp:'请在 Pi 中手动核对凭据。修改线路 Key 不会改变凭据优先级。',
+  choose:'{0} · 选择要查看或处理的线路（含停用线路）',
+  missing:'找不到该线路，请返回检查列表重新选择。',
   disabled:'（停用）',
   invalid:'Base URL 无效：请使用完整的 HTTP(S) 地址，不含凭据、空白、反斜杠、查询参数或片段。',
   http:'HTTP 明文传输：请确认站点支持 HTTPS 并修改地址。',
@@ -17,6 +22,11 @@ export const checkText = messages({
 }, {
   title:'Offline config check · {0} providers · {1} relays (including disabled) · {2} findings',
   empty:'No providers configured. Add a relay first.', clean:'No configuration issues found.',
+  hint:'Select a finding for options. Nothing is changed automatically.',
+  help:'Choose a tool. The check runs again when you return.',
+  authHelp:'Review credentials manually in Pi. Changing a relay key does not change credential precedence.',
+  choose:'{0} · Choose a relay (including disabled relays)',
+  missing:'Relay not found. Return to the check results and select again.',
   disabled:' (disabled)',
   invalid:'Invalid base URL: use a full HTTP(S) URL without credentials, whitespace, backslashes, query or fragment.',
   http:'HTTP sends data in cleartext. Check that the site supports HTTPS and update the URL.',

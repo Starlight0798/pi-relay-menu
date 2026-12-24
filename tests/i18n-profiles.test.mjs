@@ -12,7 +12,11 @@ function fixture(t) {
   const group = {relays:[relay], current:relay.id};
   const prompts = [], commits = [], choices = [], inputs = [];
   const ui = {
-    select(title, options) { prompts.push(title, ...options); return options[choices.shift()]; },
+    select(title, options) {
+      prompts.push(title, ...options);
+      const choice = choices.shift();
+      return typeof choice === 'string' ? options.find(o => o === choice) : options[choice];
+    },
     input(title) { prompts.push(title); return inputs.shift(); },
     confirm(title, body) { prompts.push(title, body); return true; },
     notify(message) { prompts.push(message); },
@@ -40,7 +44,7 @@ test('English add and edit prompts preserve user data and warn about key disclos
 
 test('English destructive actions confirm, and disabled labels follow language changes', async t=>{
   const {menu, choice, prompts, choices} = fixture(t);
-  choices.push(8, 7);
+  choices.push('Disable relay', 'Delete relay');
   await manage(menu, choice);
   assert.ok(prompts.includes('Disable relay'));
   assert.ok(prompts.includes('Disable this relay?'));

@@ -1,74 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import type { Relay } from '../core/types.ts';
-import { checkUrl } from '../core/validation.ts';
-import { selectRelay, forgetRelay } from '../core/selection.ts';
-import { diagnostics } from '../diagnostics/index.ts';
+import { forgetRelay } from '../core/selection.ts';
+import { diagnostics, type Failure } from '../diagnostics/index.ts';
+import { diagnosticText } from '../i18n/diagnostics.ts';
+import { nativeText } from '../i18n/native.ts';
+import { inspect } from './inspect.ts';
 import { fmt } from '../i18n/index.ts';
 import { profileText as t } from '../i18n/profiles.ts';
 import { activate, advanced, mapModel, type Choice, type Menu } from './profiles.ts';
-import { close, screen } from './navigation.ts';
+import { screen } from './navigation.ts';
+import { remoteModels } from './remote.ts';
+import { editField } from './wizard.ts';
 
-export async function add(m: Menu, preferred?: string) {
-  const {ctx,config,commit} = m;
-  const ui = ctx.ui;
-  const suggested = preferred || ctx.model?.provider || 'openai';
-  const input = await ui.input(t.providerName,suggested);
-  if (input === undefined) return;
-  const provider=input.trim() || suggested;
-  if (provider in Object.prototype) throw new Error(t.invalidProvider);
-  const name=(await ui.input(t.relayName))?.trim();
-  if (!name) return;
-  const baseUrl=(await ui.input(t.baseUrl,'https://example.com/v1'))?.trim();
-  if (!baseUrl) return;
-  checkUrl(baseUrl);
-  const apiKey=(await ui.input(t.newKey))?.trim();
-  if (!apiKey) return;
-  const api=await ui.input(t.newApi);
-  if (api === undefined) return;
-  const relay:Relay={id:randomUUID(),name,baseUrl,apiKey};
-  if (api.trim()) relay.api=api.trim();
-  const group=config.providers[provider]??={relays:[]};
-  group.relays.push(relay);
-  const hint=group.relays.length===1 && !group.models ? `\n${t.newProviderHint}` : '';
-  const actions = [t.saveSwitch, t.saveOnly];
-  const choice = await ui.select(`${fmt(t.addRelay,provider,name)}\n${baseUrl}${hint}`, actions);
-  if (!choice) return;
-  if (choice === actions[0]) selectRelay(group,relay,m.active.get(provider));
-  await commit(config);
-  if (choice === actions[0]) close(m);
-  ui.notify(fmt(t.added,name),'info');
-}
+export { add } from './wizard.ts';
 
-export async function edit({ctx,config,commit}:Menu,{provider,relay:r}:Choice) {
-  const ui=ctx.ui;
-  const fields=[`${t.name} · ${r.name}`,`${t.baseUrl} · ${r.baseUrl}`,`${t.key} · ********`,`${t.api} · ${r.api || t.inherited}`,`${t.note} · ${r.note || t.none}`];
-  const field=await ui.select(fmt(t.chooseField,provider,r.name),fields);
-  if (!field) return;
-  const index=fields.indexOf(field);
-  const prompt=[t.name,t.baseUrl,t.editKey,t.editApi,t.editNote][index];
-  const value=(await ui.input(prompt))?.trim();
-  if (value === undefined || (index<3 && !value)) return;
-  switch (index) {
-    case 0: r.name=value; break;
-    case 1: {
-      checkUrl(value);
-      if (value!==r.baseUrl && !await ui.confirm(t.confirmUrl,`${r.baseUrl}\n→ ${value}`)) return;
-      r.baseUrl=value;
-      break;
-    }
-    case 2: r.apiKey=value; break;
-    case 3:
-      if (value) r.api=value;
-      else delete r.api;
-      break;
-    case 4:
-      if (value) r.note=value;
-      else delete r.note;
-      break;
-    default: return;
-  }
+export async function edit({ctx,config,commit}:Menu,c:Choice) {
+  if (!await editField(ctx,c)) return;
   await commit(config);
-  ui.notify(fmt(t.updated,r.name),'info');
+  ctx.ui.notify(fmt(t.updated,c.relay.name),'info');
 }
 
 export async function remove({ctx,config,active,commit}:Menu, {provider,relay:r}:Choice, disable=false) {
@@ -91,24 +39,50 @@ export function lineScreen(m: Menu, {provider,relay}: Choice, title: string, ren
     if (live) await render(draft, {provider,relay:live});
   });
 }
+// Only saved lines have repair actions. Draft probes in the wizard return to
+// review instead, and a site-scoped probe must never commit its filtered config.
+export async function diagnose(m:Menu, provider?:string, relayId?:string, scope=m.config) {
+  const failures = await diagnostics(m.ctx,scope,provider,relayId);
+  if (!failures?.length) return;
+  const {ui} = m.ctx;
+  let failure: Failure = failures[0];
+  if (failures.length > 1) {
+    const rows = failures.map((f,i) => `${i+1}. ${f.summary}`);
+    const answer = await ui.select(diagnosticText.pickFailure,rows);
+    if (!answer) return;
+    failure = failures[rows.indexOf(answer)];
+  }
+  const relay = m.config.providers[failure.provider]?.relays.find(r => r.id === failure.id);
+  if (!relay) return;
+  const c = {provider:failure.provider,relay};
+  const options = [t.editDetails,t.advancedDetails,t.setMapping,nativeText.inspect];
+  if (failure.outcome === 'missing' || failure.outcome === 'model') options.unshift(...options.splice(2,1));
+  const action = await ui.select(`${failure.summary}\n${failure.hint}`,options);
+  if (action === t.editDetails) return edit(m,c);
+  if (action === t.advancedDetails) return advanced(m,c);
+  if (action === t.setMapping) return mapModel(m,c);
+  if (action === nativeText.inspect) return inspect(m.ctx,m.config,{provider:c.provider,relayId:relay.id});
+}
+
 export async function manage(m:Menu,c:Choice) {
   const {ctx,config,commit}=m;
   const {provider,relay:r}=c;
-  const actions=[r.disabled?t.enableRelay:t.switchRelay,t.editDetails,t.setMapping,t.advancedDetails,t.testRelay,r.favorite?t.unfavorite:t.favorite,t.copyRelay,t.deleteRelay];
+  const toggle = r.favorite ? t.unfavorite : t.favorite;
+  const actions=[r.disabled?t.enableRelay:t.switchRelay,t.editDetails,t.setMapping,t.remoteModels,t.advancedDetails,t.testRelay,toggle,t.copyRelay];
   if (!r.disabled) actions.push(t.disableRelay);
+  actions.push(t.deleteRelay);
   const action=await ctx.ui.select(`${provider} / ${r.name} · ${r.baseUrl}`,actions);
   if (!action) return;
-  switch(actions.indexOf(action)) {
-    case 0:
-      if (!r.disabled) return activate(m,c);
-      delete r.disabled;
-      break;
-    case 1: return lineScreen(m, c, t.editRelay, edit);
-    case 2: return lineScreen(m, c, t.mapping, mapModel);
-    case 3: return lineScreen(m, c, t.advanced, advanced);
-    case 4: return screen(m,t.testRelay, d => diagnostics(d.ctx,d.config,provider,r.id));
-    case 5: r.favorite=!r.favorite; break;
-    case 6: {
+  switch(action) {
+    case t.remoteModels: return remoteModels(m,c);
+    case t.switchRelay: return activate(m,c);
+    case t.enableRelay: delete r.disabled; break;
+    case t.editDetails: return lineScreen(m, c, t.editRelay, edit);
+    case t.setMapping: return lineScreen(m, c, t.mapping, mapModel);
+    case t.advancedDetails: return lineScreen(m, c, t.advanced, advanced);
+    case t.testRelay: return screen(m,t.testRelay, d => diagnose(d,provider,r.id));
+    case toggle: r.favorite=!r.favorite; break;
+    case t.copyRelay: {
       const name=(await ctx.ui.input(t.copyName))?.trim();
       if (!name) return;
       const copy={...structuredClone(r),id:randomUUID(),name};
@@ -116,8 +90,8 @@ export async function manage(m:Menu,c:Choice) {
       config.providers[provider].relays.push(copy);
       break;
     }
-    case 7: return remove(m,c);
-    case 8: return remove(m,c,true);
+    case t.deleteRelay: return remove(m,c);
+    case t.disableRelay: return remove(m,c,true);
     default: return;
   }
   await commit(config);

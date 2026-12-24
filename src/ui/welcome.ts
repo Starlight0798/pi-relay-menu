@@ -23,7 +23,8 @@ export async function welcome(m: Menu, chooseLanguage: (d: Menu) => Promise<void
     const {ui} = d.ctx;
     const choices = [t.add, t.models, t.profiles, t.help, languageLabel];
     if (detected) choices.unshift(native.migrate);
-    const choice = await ui.select(detected ? native.detected : t.title, choices);
+    const title = detected ? `${native.detected}\n${t.detected}` : `${t.title}\n${t.intro}`;
+    const choice = await ui.select(title, choices);
     if (!choice) return;
     if (choice === languageLabel) return chooseLanguage(d);
     if (choice === t.help) {
@@ -31,7 +32,7 @@ export async function welcome(m: Menu, chooseLanguage: (d: Menu) => Promise<void
       return;
     }
 
-    // Cancelled drafts can already contain a relay; only count successful commits.
+    // Only a successful add, migration or import exits onboarding.
     const commit: Menu['commit'] = async (next, reason) => {
       await d.commit(next, reason);
       saved = true;

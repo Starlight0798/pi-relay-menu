@@ -1,0 +1,41 @@
+name: Relay UX feedback / 使用反馈
+description: Report friction with setup, switching or diagnostics / 反馈使用中的问题
+title: "[UX] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste keys, URLs, headers, configuration files, logs or unredacted screenshots. Use fictional names and example.com.
+        请勿提交密钥、真实地址、请求头、配置、日志或未脱敏截图。请用虚构名称和 example.com。
+  - type: input
+    id: environment
+    attributes:
+      label: Relay & Pi versions, OS, terminal and size / 版本、系统、终端及尺寸
+    validations:
+      required: true
+  - type: dropdown
+    id: task
+    attributes:
+      label: Task / 操作
+      options:
+        - First setup / 首次配置
+        - Switching / 切换
+        - Model management / 管理模型
+        - Testing / 诊断
+        - Migration or recovery / 迁移或恢复
+        - Other / 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps and observed behavior / 操作步骤及实际结果
+      description: Where did you get stuck? How long did it take? / 哪一步遇到困难？耗时多久？
+    validations:
+      required: true
+  - type: textarea
+    id: expectation
+    attributes:
+      label: Expected behavior / 期望的行为
+    validations:
+      required: true

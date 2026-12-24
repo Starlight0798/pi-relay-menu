@@ -2,6 +2,11 @@ import { messages } from './index.ts';
 
 export const languageLabel = '界面语言 / Language';
 export const menuText = messages({
+  useHelp:'用法：/relay use [渠道] 线路名称（精确匹配）', useMissing:'没有同名的启用线路。请用 /relay 查看，或用 /relay manage 启用线路。', useChoose:'匹配多条线路，请核对渠道和地址',
+  routes:'线路管理', catalogs:'渠道与模型', health:'检查与诊断', data:'导入、导出与恢复', prefs:'偏好设置',
+  native:'使用 Pi 原生配置', sync:'核对已保存的选择', noLines:'此渠道没有线路。可添加线路或查看其他渠道。', allDisabled:'线路均已停用。请到「管理线路与设置」启用。',
+  inherited:'继承模型协议', mappings:'{0} 条映射', moreKeys:'F1 帮助', editFiltered:'Ctrl+E 管理',
+  keys:'Enter 切换 · → 管理（无筛选） · Ctrl+E / F2 管理 · F3 测试 · F4 收藏/取消 · Tab 线路/工具或翻看详情 · Esc 清空/返回 · F1 关闭帮助',
   busy:'请等当前操作结束后再管理中转站', failure:'中转站操作失败：{0}', failed:'操作失败：{0}',
   description:'切换中转站 · 管理线路、模型映射、高级配置、诊断与备份', shortcut:'打开中转站菜单',
   recent:'最近使用', name:'名称', original:'配置顺序', status:'状态栏', off:'关闭', on:'开启', sort:'排序', timeout:'诊断超时',
@@ -22,6 +27,11 @@ export const menuText = messages({
   clear:'清空', back:'返回', exit:'退出', details:'详情', switch:'切换', confirm:'确认', right:'→ 管理',
   tools:'Tab 工具', relays:'Tab 线路', move:'↑↓ 移动', page:'PgUp/Dn 翻页', ends:'Home/End 首尾',
 }, {
+  useHelp:'Usage: /relay use [provider] exact relay name', useMissing:'No enabled relay with that exact name. See /relay or enable one in /relay manage.', useChoose:'Multiple matches · Verify the provider and URL',
+  routes:'Relays', catalogs:'Providers & models', health:'Checks & diagnostics', data:'Import, export & recovery', prefs:'Preferences',
+  native:'Use native Pi configuration', sync:'Review saved selection', noLines:'No relays here. Add one or browse other providers.', allDisabled:'All relays are disabled. Enable one under Manage relays & settings.',
+  inherited:'Inherit model protocol', mappings:'Mappings: {0}', moreKeys:'F1 Help', editFiltered:'Ctrl+E Manage',
+  keys:'Enter switch · → manage (empty filter) · Ctrl+E / F2 manage · F3 test · F4 toggle favorite · Tab relays/tools or page details · Esc clear/back · F1 close help',
   busy:'Wait for the current operation to finish before managing relays.', failure:'Relay operation failed: {0}', failed:'Operation failed: {0}',
   description:'Switch relays · Manage profiles, model mappings, advanced settings, diagnostics and backups', shortcut:'Open the relay menu',
   recent:'Recently used', name:'Name', original:'Config order', status:'Status bar', off:'Off', on:'On', sort:'Sort by', timeout:'Diagnostic timeout',

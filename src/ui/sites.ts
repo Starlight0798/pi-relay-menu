@@ -5,6 +5,8 @@ import { diagnostics } from '../diagnostics/index.ts';
 import { fmt } from '../i18n/index.ts';
 import { transferText as t } from '../i18n/transfer.ts';
 import type { Menu } from './profiles.ts';
+import { diagnose } from './manage.ts';
+import { secretInput } from './secret.ts';
 import { close, screen } from './navigation.ts';
 
 type Line = { provider: string; relay: Relay; path: string; current: boolean; active: boolean };
@@ -121,8 +123,14 @@ export async function sites(ctx: ExtensionContext, config: RelayConfig, active: 
   if (!choice) return;
   const action = actions[options.indexOf(choice)];
   if (action === 'diagnostics') {
-    if (!menu) return diagnostics(ctx,siteConfig(config,lines));
-    return screen(menu,t.diagnostics,d => diagnostics(d.ctx,siteConfig(config,lines)));
+    if (!menu) { await diagnostics(ctx,siteConfig(config,lines)); return; }
+    return screen(menu,t.diagnostics,async d => {
+      const current = lines.flatMap(line => {
+        const relay = d.config.providers[line.provider]?.relays.find(r => r.id === line.relay.id);
+        return relay && new URL(relay.baseUrl).origin === origin ? [{...line,relay}] : [];
+      });
+      if (current.length) await diagnose(d,undefined,undefined,siteConfig(d.config,current));
+    });
   }
 
   const candidates = lines.filter(({ relay }) => {
@@ -152,7 +160,7 @@ export async function sites(ctx: ExtensionContext, config: RelayConfig, active: 
       break;
     }
     case 'updateKey': {
-      const key = (await ctx.ui.input(t.newKey))?.trim();
+      const key = (await secretInput(ctx,t.newKey))?.trim();
       if (!key) return;
       if (/^[!$]|[\x00-\x1f\x7f-\x9f]/.test(key)) {
         ctx.ui.notify(t.invalidKey, 'error');

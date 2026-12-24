@@ -6,7 +6,8 @@ import { fmt, setLanguage } from '../i18n/index.ts';
 import { upgradeDraft, validateConfig } from './validation.ts';
 import type { Relay, RelayConfig, Commit, ProviderProfiles } from './types.ts';
 import { loadConfig, transact } from './storage.ts';
-import { resolveRelay, type ResolvedRelay } from './provider.ts';
+import type { ResolvedRelay } from './provider.ts';
+import { resolved, routeDraft, sameRoute } from './selection.ts';
 import { nativeHeaderGuard, needsBaseline, registration, withBaseline } from './registration.ts';
 
 export type Runtime = {
@@ -24,10 +25,6 @@ function rememberPrevious(runtime: Runtime, provider: string, group?: ProviderPr
   else runtime.previous.delete(provider);
 }
 
-function resolved(group: ProviderProfiles | undefined, id = group?.current) {
-  const relay = group?.relays.find(r => r.id === id);
-  return group && relay ? resolveRelay(group, relay) : undefined;
-}
 function needsCatalog(relay: Relay) {
   return !!relay.api || Object.keys(relay.compat ?? {}).length > 0;
 }
@@ -77,9 +74,14 @@ function changes(runtime: Runtime, base: RelayConfig, next: RelayConfig) {
     else if (active) {
       const old = resolved(before,active.id);
       const edited = resolved(after,active.id);
-      if (!equal(old,edited) || !equal(definitions(before), definitions(after)) || (before?.current === active.id && !after?.current)) {
-        if (old && (active.baseUrl !== old.baseUrl || active.apiKey !== old.apiKey)) throw new Error(`${p}${t.changedElsewhere}`);
-        plan.set(p, edited?.disabled || (before?.current === active.id && !after?.current) ? undefined : edited);
+      const clearing = before?.current === active.id && !after?.current;
+      if (!equal(old,edited) || !equal(definitions(before), definitions(after)) || clearing) {
+        if (!old || old.disabled || !sameRoute(active,old)) {
+          // Cosmetic edits may still be saved without reinstalling a stale route.
+          if (!clearing && old && edited && old.disabled === edited.disabled && sameRoute(old,edited)) continue;
+          throw new Error(`${p}${t.changedElsewhere}`);
+        }
+        plan.set(p, edited?.disabled || clearing ? undefined : edited);
       }
     }
   }
@@ -90,16 +92,19 @@ export function hasHigherPriorityAuth(ctx: ExtensionContext, provider: string) {
   const source = ctx.modelRegistry.getProviderAuthStatus?.(provider)?.source;
   return source === 'runtime' || source === 'stored';
 }
-async function applyPlan(runtime: Runtime, ctx: ExtensionContext, plan: Map<string, ResolvedRelay | undefined>, base: RelayConfig, next: RelayConfig) {
+class RouteError extends Error {}
+
+async function applyPlan(runtime: Runtime, ctx: ExtensionContext, plan: Map<string, ResolvedRelay | undefined>, base: RelayConfig, next: RelayConfig, explicit: boolean) {
   const {pi,active} = runtime;
   const model = ctx.model;
   const undo: Array<() => void> = [];
+  let refreshAttempted = false;
   const rollback = async () => {
     const failures: unknown[] = [];
     for (const restore of undo.reverse()) {
       try { restore(); } catch (error) { failures.push(error); }
     }
-    if (model && plan.has(model.provider)) {
+    if (model && plan.has(model.provider) && (!explicit || refreshAttempted)) {
       try { if (!await pi.setModel(model)) failures.push(model.id); } catch (error) { failures.push(error); }
     }
     if (failures.length) throw new AggregateError(failures,t.rollbackFailed);
@@ -107,21 +112,38 @@ async function applyPlan(runtime: Runtime, ctx: ExtensionContext, plan: Map<stri
   try {
     for (const [p,relay] of plan) {
       const previous = active.get(p);
-      const snapshot = previous && ctx.modelRegistry.getRegisteredProviderConfig(p);
+      const snapshot = (previous || explicit) && ctx.modelRegistry.getRegisteredProviderConfig(p);
+      if (explicit && previous && (!snapshot || snapshot.baseUrl !== previous.baseUrl || snapshot.apiKey !== previous.apiKey)) {
+        throw new RouteError(`${p}${t.changedElsewhere}`);
+      }
       undo.push(() => {
         pi.unregisterProvider(p);
         active.delete(p);
-        if (previous && snapshot) { pi.registerProvider(p, snapshot); active.set(p, previous); }
-        else if (previous) registerRelay(runtime,p,previous,base.providers[p],ctx);
+        if (snapshot) {
+          pi.registerProvider(p, snapshot);
+          if (previous) active.set(p, previous);
+        } else if (previous) registerRelay(runtime,p,previous,base.providers[p],ctx);
       });
       if (relay) registerRelay(runtime,p,relay,next.providers[p],ctx);
-      else { pi.unregisterProvider(p); active.delete(p); }
-    }
-    if (model && plan.has(model.provider) && (plan.get(model.provider) || base.providers[model.provider]?.modelMode)) {
-      const refreshed = ctx.modelRegistry.find(model.provider,model.id);
-      if (!refreshed || (plan.get(model.provider) && refreshed.baseUrl !== plan.get(model.provider)?.baseUrl) || !await pi.setModel(refreshed)) {
-        throw new Error(fmt(t.refreshModelFailed, model.provider, model.id));
+      else {
+        pi.unregisterProvider(p);
+        active.delete(p);
+        // Only the live registry after removing our overlay can tell whether
+        // Pi actually has this provider (including when browsing another one).
+        if (explicit && (!ctx.modelRegistry.getProvider(p) || ctx.modelRegistry.getRegisteredProviderConfig(p))) {
+          throw new RouteError(fmt(t.nativeUnavailable,p));
+        }
       }
+    }
+    if (model && plan.has(model.provider) && (explicit || plan.get(model.provider) || base.providers[model.provider]?.modelMode)) {
+      const refreshed = ctx.modelRegistry.find(model.provider,model.id);
+      const target = plan.get(model.provider);
+      if (!refreshed || (explicit && (refreshed.provider !== model.provider || refreshed.id !== model.id)) ||
+          (target && refreshed.baseUrl !== target.baseUrl)) {
+        throw new RouteError(fmt(explicit && !target ? t.nativeModelMissing : t.refreshModelFailed, model.provider, model.id));
+      }
+      refreshAttempted = true;
+      if (!await pi.setModel(refreshed)) throw new RouteError(fmt(t.refreshModelFailed, model.provider, model.id));
     }
     return rollback;
   } catch (error) {
@@ -132,20 +154,25 @@ async function applyPlan(runtime: Runtime, ctx: ExtensionContext, plan: Map<stri
 
 export function makeCommit(runtime:Runtime, ctx:ExtensionContext, base:RelayConfig, onSaved?:(saved:RelayConfig)=>void):Commit {
   return async (next, reason) => {
-    if (reason !== 'restore' && Object.values(next.providers).some(g => g.relays.some(r => r.apiKey.startsWith('$')))) upgradeDraft(next);
+    // Commit's reason carries the provider even when the disk delta is empty.
+    // A sync must never become a selection, a history edit or a version upgrade.
+    const [,action,provider] = reason?.match(/^(native|sync):(.+)$/s) ?? [];
+    const session = provider && runtime.active.get(provider);
+    if (provider && (!equal(next,routeDraft(base,provider,action === 'native')) ||
+        (!session && !next.providers[provider]?.current))) throw new Error(t.conflict);
+    if (!provider && reason !== 'restore' && Object.values(next.providers).some(g => g.relays.some(r => r.apiKey.startsWith('$')))) upgradeDraft(next);
     next = validateConfig(next);
-    const plan = reason === 'restore' ? new Map([...new Set([...runtime.active.keys(), ...Object.keys(next.providers)])].map(p=> {
-      const g=next.providers[p];
-      return [p,resolved(g)] as const;
-    })) : changes(runtime,base,next);
+    const plan = provider ? new Map([[provider,resolved(next.providers[provider])]]) :
+      reason === 'restore' ? new Map([...new Set([...runtime.active.keys(), ...Object.keys(next.providers)])]
+        .map(p => [p,resolved(next.providers[p])] as const)) : changes(runtime,base,next);
     const current = ctx.model;
-    if (current && plan.has(current.provider) && reason !== 'restore' && !next.providers[current.provider]?.modelMode) {
+    if (!provider && current && plan.has(current.provider) && reason !== 'restore' && !next.providers[current.provider]?.modelMode) {
       const catalog = plan.get(current.provider)?.catalog;
       if ((catalog && !catalog.some(m => (!m.type || m.type === 'chat') && m.id === current.id)) || (!catalog && runtime.active.get(current.provider)?.catalog)) {
         throw new Error(t.removeCurrentModel);
       }
     }
-    const guard = plan.size ? await nativeHeaderGuard() : undefined;
+    const guard = plan.size && !(provider && !plan.get(provider)) ? await nativeHeaderGuard() : undefined;
     for (const [provider,relay] of plan) {
       // The registry can still hold headers after models.json was moved on disk.
       if (relay) runtime.startupGuard?.(provider, relay);
@@ -167,7 +194,18 @@ export function makeCommit(runtime:Runtime, ctx:ExtensionContext, base:RelayConf
     if (reason !== 'migration' && sharedHeaders.size && !await ctx.ui.confirm(profileText.headersWarning, [...sharedHeaders].join('\n'))) throw new Cancelled();
     if (reason !== 'migration' && insecure.size && !await ctx.ui.confirm(t.httpPlaintextTitle, fmt(t.httpPlaintextPrompt, [...insecure].join('\n')))) throw new Cancelled();
     if (!ctx.isIdle()) throw new Error(t.requestRunning);
-    const saved = await transact(base,next,reason,async merged => {
+    let routeError: RouteError | undefined;
+    const saved = await transact(base,next,provider ? undefined : reason,async merged => {
+      if (provider) {
+        const before = base.providers[provider], actual = merged.providers[provider];
+        // Recheck under the writer lock, including a saved relay being cleared.
+        if (session !== runtime.active.get(provider) || !ctx.isIdle() ||
+            actual?.current !== next.providers[provider]?.current ||
+            (before?.current && !equal(resolved(before),resolved(actual,before.current)))) {
+          routeError = new RouteError(t.conflict);
+          throw routeError;
+        }
+      }
       for (const [p,r] of plan) {
         if (!equal(definitions(next.providers[p]), definitions(merged.providers[p]))) throw new Error(`${p} ${t.relayChangedElsewhere}`);
         if (r && next.providers[p].current === r.id) {
@@ -179,9 +217,18 @@ export function makeCommit(runtime:Runtime, ctx:ExtensionContext, base:RelayConf
         }
         if (r && !equal(resolved(merged.providers[p],r.id),r)) throw new Error(`${p} ${t.relayChangedElsewhere}`);
       }
-      return applyPlan(runtime,ctx,plan,base,merged);
+      try {
+        return await applyPlan(runtime,ctx,plan,base,merged,!!provider);
+      } catch (error) {
+        if (provider && error instanceof RouteError) routeError = error;
+        throw error;
+      }
+    }).catch(error => {
+      // Only surface our own localized diagnostics after successful rollback.
+      if (routeError && error.message === t.applyFailed) throw routeError;
+      throw error;
     });
-    for (const p of new Set([...runtime.previous.keys(), ...plan.keys()])) {
+    for (const p of provider ? [provider] : new Set([...runtime.previous.keys(), ...plan.keys()])) {
       const group = saved.providers[p];
       if (!group?.previous || reason === 'restore' ||
           (plan.has(p) && plan.get(p)?.id === group.current)) rememberPrevious(runtime,p,group);

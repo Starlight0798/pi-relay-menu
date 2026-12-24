@@ -4,6 +4,7 @@ import { menuText as t } from './src/i18n/menu.ts';
 import { Cancelled, initialize, makeCommit } from './src/core/runtime.ts';
 import { loadConfig } from './src/core/storage.ts';
 import { menu } from './src/ui/menu.ts';
+import { useCompletions } from './src/ui/use.ts';
 
 export default async function relayMenu(pi: ExtensionAPI) {
   setLanguage();
@@ -29,6 +30,13 @@ export default async function relayMenu(pi: ExtensionAPI) {
   }
   pi.registerCommand('relay', {
     description: t.description,
+    async getArgumentCompletions(prefix) {
+      if ('use'.startsWith(prefix.toLowerCase())) return [{value:'use', label:'use', description:t.useHelp}];
+      if (!/^use\s/i.test(prefix)) return null;
+      // Completion is read-only: do not change the locale of an open menu.
+      const options = useCompletions(await loadConfig(),prefix);
+      return options.length ? options : null;
+    },
     handler: open,
   });
   pi.registerShortcut('ctrl+shift+r', {

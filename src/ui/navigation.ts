@@ -53,7 +53,7 @@ export async function screen(parent: Menu, name: string | (() => string), render
             const position = home.ids.indexOf(state.selected);
             if (position >= 0) state.index = position;
           }
-          answer = await pick(ctx, heading, options, state, back || !page, page && home.lines ? home : undefined);
+          answer = await pick(ctx, heading, options, state, back || !page, page && (home.lines || home.sections) ? home : undefined);
           if (page) state.selected = home.ids?.[state.index];
         } else {
           const exit = t.previous;

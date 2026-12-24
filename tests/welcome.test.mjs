@@ -58,9 +58,12 @@ async function run(t, choices, inputs = [], confirmations = [], prepare) {
 test('help and language return to welcome; Esc exits without creating a profile', async t => {
   const {saved, nav, commits, output} = await run(t, [w.help, undefined, languageLabel, 'Quick help', undefined, undefined]);
   assert.match(output, /欢迎/);
+  assert.ok(output.includes(w.intro));
+  assert.match(output, /\$NAME/);
   assert.match(output, /明文/);
   assert.match(output, /Welcome to Relay/);
   assert.match(output, /plain text/);
+  assert.match(output, /test before saving/);
   assert.equal(saved, false);
   assert.equal(nav.closed, false);
   assert.deepEqual(commits, [undefined]);
@@ -78,10 +81,22 @@ for (const switchNow of [false, true]) {
   });
 }
 
+test('review lets RPC users configure the first model before leaving welcome', async t => {
+  const {saved, nav, commits, output} = await run(t, [w.add, profileText.editModel, profileText.saveOnly],
+    [...fields, 'vendor/chat', 'openai-completions']);
+  assert.equal(saved, true);
+  assert.deepEqual(commits, [undefined]);
+  assert.ok(output.includes(profileText.visibleInput));
+  assert.ok(output.includes(profileText.review));
+  assert.deepEqual(nav.snapshot.providers.p.models, [{id:'vendor/chat', api:'openai-completions'}]);
+  assert.equal(nav.snapshot.providers.p.current, undefined);
+});
+
 test('Pi shortcut previews warnings, respects rejection, then imports without switching', async t => {
   const models = {providers:{p:{baseUrl, apiKey, models:[], authHeader:true}}};
   const {saved, nav, commits, output} = await run(t, [w.models, w.models], [], [false, true],
     dir => writeFile(join(dir, 'models.json'), JSON.stringify(models)));
+  assert.ok(output.includes(w.detected));
   assert.ok(output.includes(transferText.customModels));
   assert.ok(output.includes(transferText.unsupported));
   assert.ok(output.includes(transferText.confirmImport));

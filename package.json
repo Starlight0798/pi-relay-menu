@@ -1,6 +1,6 @@
 {
   "name": "pi-relay-menu",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Manage Pi providers, models and relay endpoints. Migrate from models.json in one step, switch routes, and export back to native Pi.",
   "type": "module",
   "author": "Starlight0798",
@@ -14,7 +14,7 @@
     "url": "https://github.com/Starlight0798/pi-relay-menu/issues"
   },
   "keywords": ["pi-package", "pi", "pi-extension", "coding-agent", "relay", "provider", "api-switcher", "openai", "anthropic"],
-  "files": ["index.ts", "src/", "README.md", "README.zh-CN.md", "CHANGELOG.md", "LICENSE"],
+  "files": ["index.ts", "src/", "docs/", "README.md", "README.zh-CN.md", "CHANGELOG.md", "LICENSE"],
   "pi": {
     "extensions": ["./index.ts"],
     "image": "https://raw.githubusercontent.com/Starlight0798/pi-relay-menu/main/assets/preview.png"

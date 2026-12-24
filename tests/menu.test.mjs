@@ -159,13 +159,40 @@ test('home separates channel browsing from global tasks, browsing alone never sw
   await f.run('', ['查看其他渠道',0,undefined,undefined,'管理线路与设置',undefined,undefined]);
   const pages=f.prompts.filter(Array.isArray);
   assert.match(pages[0][0],/为 p 切换线路/);
-  assert.deepEqual(pages[0][1].slice(2),['搜索线路','查看其他渠道的线路  ›','添加线路  ›','管理线路与设置  ›']);
+  assert.deepEqual(pages[0][1].slice(2),['搜索线路','查看其他渠道的线路  ›','添加线路  ›','管理线路与设置  ›','使用 Pi 原生配置']);
   assert.equal(pages[1][1].length,2); // q and back, not p
   assert.match(pages[2][0],/为 q 切换线路/);
   assert.match(pages[5][0],/管理线路与设置/);
   assert.equal(pages[5][1].length,15); // fourteen tasks and back
   for (const cmd of ['models','inspect','migrate','export','undo']) assert.ok(pages[5][1].some(s=>s.includes(`/relay ${cmd}`)));
   assert.deepEqual(await loadConfig(),f.data);
+  assert.deepEqual(f.errors,[]);
+});
+
+test('use matches exact and qualified names only, handles overlapping names and hides disabled entries and secrets',async t=>{
+  const f=await setup(t);
+  const [a,b]=f.data.providers.p.relays;
+  f.data.providers.p.relays=[a,{...b,name:'Blue Team'},{...a,id:'off',name:'disabled',disabled:true}];
+  f.data.providers.q.relays=[b,{...a,name:'p Blue Team'}];
+  await writeFile(configPath(),JSON.stringify(f.data));
+  let complete;
+  const register=f.pi.registerCommand;
+  f.pi.registerCommand=(name,opts)=>{complete=opts.getArgumentCompletions;register(name,opts);};
+  await f.start();
+  assert.deepEqual((await complete('use Bl')).map(item=>item.value),['use p Blue Team']);
+  assert.doesNotMatch(JSON.stringify(await complete('use ')),/secret-|disabled|\.test/);
+  await f.run('use disabled',[]);
+  await f.run('use Blue',[]);
+  await f.run('use p Blue Team',[undefined]);
+  assert.equal(f.prompts.at(-1)[1].length,2);
+  assert.deepEqual(await loadConfig(),f.data);
+  await f.run('use Blue Team',[]);
+  assert.equal(f.registered.get('p').apiKey,'secret-B');
+  await f.run('use 同名',['p /']);
+  assert.equal(f.registered.get('p').apiKey,'secret-A');
+  await f.run('use q p Blue Team',[]);
+  assert.equal(f.registered.get('q').apiKey,'secret-A');
+  assert.equal(f.ctx.model.provider,'p');
   assert.deepEqual(f.errors,[]);
 });
 

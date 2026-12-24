@@ -4,6 +4,8 @@ import { link, mkdir, mkdtemp, readdir, rm, stat, symlink, unlink, writeFile } f
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { upgradeDraft } from '../src/core/validation.ts';
+import { restoreConfig } from '../src/core/transfer.ts';
 import { promisify } from 'node:util';
 import {
   agentDir, configPath, createBackup, listBackups, loadConfig, readBackup, transact,
@@ -44,6 +46,28 @@ test('missing config, private creation, and invalid data without secret disclosu
     await assert.rejects(loadConfig(), e => /配置/.test(e.message) && !e.message.includes('test-secret'));
     await assert.rejects(transact(empty, snapshot(), undefined, apply), /配置/);
   }
+});
+
+test('v1 upgrade keeps replacement semantics; restore can roll back and recover v2 references', async () => {
+  const original = snapshot();
+  original.providers.openai.models = [{ id: 'legacy', api: 'openai-completions' }];
+  original.providers.openai.previous = 'b';
+  const v1 = await transact(empty, original, undefined, apply);
+  const draft = structuredClone(v1);
+  upgradeDraft(draft);
+  draft.providers.openai.relays[1].apiKey = '$RELAY_KEY';
+  const v2 = await transact(v1, draft, undefined, apply);
+  assert.equal(v2.providers.openai.modelMode, 'replace');
+  assert.deepEqual(await loadConfig(), v2);
+  const [upgrade] = await listBackups();
+  assert.match(upgrade, /-upgrade\.json$/);
+  const restore = async file => transact(await loadConfig(), restoreConfig(await readBackup(file), true), 'restore', apply);
+  await restore(upgrade);
+  assert.deepEqual(await loadConfig(), original);
+  const [rollback] = await listBackups();
+  assert.match(rollback, /-restore\.json$/);
+  await restore(rollback);
+  assert.deepEqual(await loadConfig(), v2);
 });
 
 test('stale edits merge by provider, relay, selection and setting; backup precedes apply', async () => {

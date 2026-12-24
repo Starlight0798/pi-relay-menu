@@ -93,6 +93,6 @@ test('English diagnostics report unavailable relays and unsupported protocols wi
   assert.match(notices[0].text, /No enabled relays/);
   assert.equal(notices[1].level, 'warning');
   assert.match(notices[1].text, /Model list diagnostics.*Only the list endpoint/);
-  assert.ok(notices[1].text.endsWith('p / 线路 $& {1}: Unsupported protocol'));
+  assert.match(notices[1].text, /p \/ 线路 \$& \{1\}: Unsupported protocol/);
   assert.equal((await latencyLabels(config)).get('p:a'), 'Model list Unsupported protocol');
 });

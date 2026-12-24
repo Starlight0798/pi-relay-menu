@@ -11,7 +11,7 @@ type Layer = [string, object | undefined];
 
 // Never stringify a relay or model. URLs can have credentials in paths, and
 // even header names and opaque compat keys can contain private information.
-function label(value: string) {
+export function safeLabel(value: string) {
   return /:\/\/|[\x00-\x1f\x7f?$]|^sk-|^Bearer /i.test(value) ? t.redacted : value;
 }
 
@@ -33,7 +33,7 @@ function details(group: ProviderProfiles, relay: Relay, row?: Row, effective?: E
   const apiSource = chat && relay.api ? t.relay : custom && model.api ? t.custom
     : chat && defaults?.api ? t.defaults : t.registry;
   const lines = [
-    `api: ${api ? label(api) : '—'} [${apiSource}]`,
+    `api: ${api ? safeLabel(api) : '—'} [${apiSource}]`,
     `baseUrl: ${t.redacted} [${t.relay}]`,
     `apiKey: ${t.redacted} [${t.relay}]`,
     summary('headers', [[t.defaults,defaults?.headers], [source,model?.headers], [t.patch,patch?.headers], [t.relay,relay.headers]]),
@@ -49,7 +49,7 @@ function details(group: ProviderProfiles, relay: Relay, row?: Row, effective?: E
   if (!row || !model || !effective) return lines;
   lines.unshift(`${t.source}: ${source}${patch ? ` + ${t.patch}` : ''}`);
   if (chat && relay.modelMap && Object.hasOwn(relay.modelMap, row.id)) {
-    lines.push(`${t.target}: ${label(relay.modelMap[row.id])} [${t.relay} · modelMap]`);
+    lines.push(`${t.target}: ${safeLabel(relay.modelMap[row.id])} [${t.relay} · modelMap]`);
   }
   for (const key of ['input','output','contextWindow','reasoning','maxTokens']) {
     const value = Reflect.get(effective,key);
@@ -77,22 +77,27 @@ function details(group: ProviderProfiles, relay: Relay, row?: Row, effective?: E
   return lines;
 }
 
-export async function inspect(ctx: ExtensionContext, config: RelayConfig) {
+export async function inspect(ctx: ExtensionContext, config: RelayConfig, target?: {provider: string; relayId: string}) {
   const {ui} = ctx;
   const entries = Object.entries(config.providers).flatMap(([provider,group]) => group.relays.map(relay => ({provider,group,relay})));
   if (!entries.length) return ui.notify(t.noRelay, 'info');
   const labels = entries.map(({provider,group,relay}, i) => {
     const state = relay.disabled ? t.disabled : relay.id === group.current ? t.current : t.preview;
-    return `${i+1}. ${label(provider)} / ${label(relay.name)} · ${state}`;
+    return `${i+1}. ${safeLabel(provider)} / ${safeLabel(relay.name)} · ${state}`;
   });
-  const choice = await ui.select(t.inspect, labels);
-  if (!choice) return;
-  const {provider,group,relay} = entries[labels.indexOf(choice)];
+  const index = target
+    ? entries.findIndex(e => e.provider === target.provider && e.relay.id === target.relayId)
+    : labels.indexOf(await ui.select(t.inspect,labels) ?? '');
+  if (index < 0) {
+    if (target) ui.notify(t.noRelay, 'warning');
+    return;
+  }
+  const {provider,group,relay} = entries[index];
   const mode = modeOf(config,group);
   const rows = modelRows(ctx,provider,group,mode).filter(row => row.model);
-  const options = rows.map((r,i) => `${r.type} / ${label(r.id)} · ${r.source}${r.patch ? ` + ${t.patch}` : ''} · #${i+1}`);
+  const options = rows.map((r,i) => `${r.type} / ${safeLabel(r.id)} · ${r.source}${r.patch ? ` + ${t.patch}` : ''} · #${i+1}`);
   const heading = fmt(t.mode,mode);
-  const selected = await ui.select(fmt(t.effective,choice), [heading, ...details(group,relay), ...options.length ? options : [t.noModels]]);
+  const selected = await ui.select(fmt(t.effective,labels[index]), [heading, ...details(group,relay), ...options.length ? options : [t.noModels]]);
   if (!selected) return;
   const row = rows[options.indexOf(selected)];
   if (!row) return;

@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.7.0
+
+- Add a guided TUI setup flow with masked key entry, grouped settings and compact relay listings. Use F1 for shortcuts, Ctrl+E or F2 to manage a filtered result, F3 to test, and F4 to toggle favorites.
+- Switch by exact name with `/relay use [provider] name`. Review session differences or return to native Pi without disabling saved relays.
+- Review offline findings in context. Manually fetch model IDs from trusted sites to add a definition, map an ID or test a model. Listing requires consent; a real request requires separate confirmation and may cost money.
+- Keep v1/v2 configuration support. See the [English](README.md) and [Chinese](README.zh-CN.md) guides.
+
+- 终端新增添加向导、密钥遮罩、分组管理与紧凑线路列表。F1 查看帮助，Ctrl+E 或 F2 管理筛选结果，F3 测试，F4 切换收藏。
+- `/relay use [渠道] 线路名称` 精确切换。可核对会话差异、恢复 Pi 原生配置，不必停用线路。
+- 从离线检查结果跳转处理问题。可手动从可信站点获取模型 ID，添加定义、设置映射或测试模型。获取列表需授权，真实请求另行确认，可能收费。
+- 保持 v1/v2 配置兼容，拆分中英文使用指南。
+
 ## v0.6.0
 
 - `/relay migrate` previews Pi’s `models.json` against an independent catalog. One confirmation backs up Relay and activates compatible providers; conflicts and unsupported groups are skipped with reasons. Keep skipped native entries and verify after restarting without the migrated entries. `/relay undo` restores the complete pre-migration Relay snapshot, not native files.

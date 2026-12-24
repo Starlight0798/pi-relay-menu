@@ -38,8 +38,10 @@ export type Outcome = keyof typeof outcomes;
 export type Result = { mode: Mode; outcome: Outcome; ms: number; at: number };
 export type Target = { provider: string; relay: ResolvedRelay };
 export type Model = { api: string; id: string };
+export type DiscoveredModel = Model;
+export type Discovery = { outcome: Outcome; models: DiscoveredModel[]; details: string[] };
 
-type Request = { url: URL; headers: Record<string, string>; body?: string; field: string };
+type Request = { url: URL; headers: Record<string, string>; body?: string; field: string; api?: string; discovery?: boolean };
 export type Plan = { mode: Mode; origin: string; api?: string; model?: string; request?: Request; skip?: Outcome };
 
 function headersFor(relay: Relay, auth: Record<string, string>) {
@@ -117,7 +119,7 @@ export function prepare(relay: Relay, mode: Mode, selected?: Model): Plan {
   if (!headers) return { ...plan, skip: "credentials" };
   url.pathname = base + path;
   const body = mode === "model" ? JSON.stringify(payload) : undefined;
-  return { ...plan, api, model: body ? model : undefined, request: { url, headers, body, field } };
+  return { ...plan, api, model: body ? model : undefined, request: { url, headers, body, field, api } };
 }
 
 async function network(origin: string, signal: AbortSignal, details: string[]): Promise<Outcome> {
@@ -165,7 +167,33 @@ function status(code: number, list: boolean): Outcome {
   return code >= 500 ? "server" : "client";
 }
 
-async function send({ url, headers, body, field }: Request, signal: AbortSignal, details: string[]): Promise<Outcome> {
+type SendResult = { outcome: Outcome; ids?: string[] };
+
+function validRemoteId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 512 &&
+    !/[\u0000-\u001f\u007f-\u009f]/.test(value) && value === value.trim() &&
+    /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(value);
+}
+
+function idsFrom(json: unknown, field: string, api: string): string[] | undefined {
+  if (!json || typeof json !== "object" || !Array.isArray((json as Record<string, unknown>)[field])) return;
+  const values = (json as Record<string, unknown>)[field] as unknown[];
+  if (!values.length) return [];
+  const ids = values.map(item => {
+    if (!item || typeof item !== "object") return undefined;
+    const value = api === "google-generative-ai"
+      ? (item as Record<string, unknown>).name ?? (item as Record<string, unknown>).id
+      : (item as Record<string, unknown>).id;
+    if (typeof value !== "string") return undefined;
+    const normalized = api === "google-generative-ai" ? value.replace(/^models\//, "") : value;
+    if (api === "google-generative-ai" && !/^[A-Za-z0-9_-][\w.-]*$/.test(normalized)) return undefined;
+    return normalized;
+  });
+  if (ids.some(id => !validRemoteId(id))) return;
+  return [...new Set(ids as string[])].slice(0, 1000);
+}
+
+async function send({ url, headers, body, field, api: requestApi, discovery }: Request, signal: AbortSignal, details: string[]): Promise<SendResult> {
   // Native requests do not follow redirects. No shared pool, cookies, SDK retries or session history.
   const request = url.protocol === "https:" ? httpsRequest : httpRequest;
   const req = request(url, { headers, method: body ? "POST" : "GET", signal, agent: false, rejectUnauthorized: true });
@@ -175,23 +203,45 @@ async function send({ url, headers, body, field }: Request, signal: AbortSignal,
     });
     details.push(`HTTP ${res.statusCode}`);
     const outcome = status(res.statusCode ?? 0, !body);
-    if (outcome !== "ok") return outcome;
+    if (outcome !== "ok") return { outcome };
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of res) {
       size += chunk.length;
-      if (size > 2 * 1024 * 1024) return "large";
+      if (size > 2 * 1024 * 1024) return { outcome: "large" };
       chunks.push(chunk);
     }
     try {
       const json = JSON.parse(Buffer.concat(chunks).toString());
-      const items = json?.[field];
-      return !json.error && json.status !== "failed" && Array.isArray(items) && (!body || items.length) ? "ok" : "invalid";
+      if (body) {
+        const items = json?.[field];
+        return !json.error && json.status !== "failed" && Array.isArray(items) && items.length ? { outcome: "ok" } : { outcome: "invalid" };
+      }
+      if (!discovery) {
+        const items = json?.[field];
+        return !json.error && json.status !== "failed" && Array.isArray(items) ? { outcome: "ok" } : { outcome: "invalid" };
+      }
+      const ids = idsFrom(json, field, requestApi ?? '');
+      return !json.error && json.status !== "failed" && ids ? { outcome: "ok", ids } : { outcome: "invalid" };
     } catch {
-      return "invalid";
+      return { outcome: "invalid" };
     }
   } finally {
     req.destroy();
+  }
+}
+
+export async function discoverModels(relay: Relay, timeoutMs = 10000): Promise<Discovery> {
+  const details: string[] = [];
+  const plan = prepare(relay, "auth");
+  if (plan.skip) return { outcome: plan.skip, models: [], details };
+  const signal = AbortSignal.timeout(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, 120000) : 10000);
+  try {
+    const result = await send({ ...plan.request!, discovery: true }, signal, details);
+    return { outcome: signal.aborted ? "timeout" : result.outcome,
+      models: result.ids?.map(id => ({ id, api: plan.api! })) ?? [], details };
+  } catch (error) {
+    return { outcome: signal.aborted ? "timeout" : classify(error), models: [], details };
   }
 }
 
@@ -209,7 +259,7 @@ export async function probe(plan: Plan, timeoutMs = 10000, details: string[] = [
   const signal = AbortSignal.timeout(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, 120000) : 10000);
   let outcome: Outcome;
   try {
-    outcome = plan.skip ?? (plan.request ? await send(plan.request, signal, details) : await network(plan.origin, signal, details));
+    outcome = plan.skip ?? (plan.request ? (await send(plan.request, signal, details)).outcome : await network(plan.origin, signal, details));
   } catch (error) {
     outcome = classify(error);
   }
